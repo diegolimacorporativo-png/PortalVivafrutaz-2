@@ -19,6 +19,16 @@ test("company creation requires a password chosen in the form", () => {
   assert.equal(createCompanySchema.safeParse({ ...company, password: "SenhaEscolhida123" }).success, true);
 });
 
+test("company creation allows the responsible contact to be omitted", () => {
+  const parsed = createCompanySchema.parse({
+    companyName: "Empresa sem contato por enquanto",
+    email: "empresa-sem-contato@example.test",
+    password: "SenhaEscolhida123",
+    allowedOrderDays: [],
+  });
+  assert.equal(parsed.contactName, "");
+});
+
 test("company creation persists the chosen password without returning a hash or generated password", async () => {
   let received: Record<string, unknown> | undefined;
   const controller = new CompaniesController({

@@ -63,6 +63,9 @@ export const createCompanySchema = insertCompanySchema
   .omit({ password: true })
   .extend({
     ...companyNumericOverrides,
+    // The database column remains NOT NULL for legacy compatibility, while
+    // company onboarding may omit this contact until the customer supplies it.
+    contactName: z.string().trim().optional().default(""),
     password: z.string().min(8, "A senha deve ter pelo menos 8 caracteres"),
   });
 // Password changes are accepted only on authenticated internal management

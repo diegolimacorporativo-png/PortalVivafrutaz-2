@@ -33,10 +33,11 @@ export function TabBasico({
             className="w-full px-4 py-2.5 rounded-xl border-2 border-border focus:border-primary outline-none" />
         </div>
         <div>
-          <label className="block text-sm font-semibold mb-1">Contato Responsável *</label>
-          <input required value={formData.contactName} onChange={e => set("contactName", e.target.value)}
+          <label className="block text-sm font-semibold mb-1">Contato Responsável (opcional)</label>
+          <input value={formData.contactName} onChange={e => set("contactName", e.target.value)}
             data-testid="input-company-contact"
             className="w-full px-4 py-2.5 rounded-xl border-2 border-border focus:border-primary outline-none" />
+          <p className="mt-1 text-xs text-muted-foreground">Pode ser preenchido depois.</p>
         </div>
       </div>
 

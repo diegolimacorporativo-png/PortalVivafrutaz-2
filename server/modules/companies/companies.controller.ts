@@ -8,6 +8,11 @@ import {
 import { ok, created, noContent } from "../../core/http/apiResponse";
 import { ForbiddenError, UnauthorizedError } from "../../shared/errors/AppError";
 
+function withoutCompanyPassword<T extends { password?: unknown }>(company: T): Omit<T, "password"> {
+  const { password: _passwordHash, ...safeCompany } = company;
+  return safeCompany;
+}
+
 /**
  * CompaniesController — thin HTTP adapter.
  *
@@ -37,7 +42,7 @@ export class CompaniesController {
       const status = req.query.status as string | undefined;
       const clientType = req.query.clientType as string | undefined;
       const result = await this.service.listPaginated({ page, limit, search, status, clientType });
-      return ok(res, result);
+      return ok(res, { ...result, data: result.data.map(withoutCompanyPassword) });
     }
     const result = await this.service.list();
     console.log("[COMPANIES_LIST]", {
@@ -46,12 +51,12 @@ export class CompaniesController {
       tenant: (req as any).empresaId ?? null,
       total: result.length,
     });
-    return ok(res, result);
+    return ok(res, result.map(withoutCompanyPassword));
   };
 
   get = async (req: Request, res: Response) => {
     const id = Number((req.params as any).id);
-    return ok(res, await this.service.get(id));
+    return ok(res, withoutCompanyPassword(await this.service.get(id)));
   };
 
   create = async (req: Request, res: Response) => {
