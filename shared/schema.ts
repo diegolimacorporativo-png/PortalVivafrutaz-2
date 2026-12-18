@@ -2278,6 +2278,39 @@ export const insertRecurringOrderLogSchema = createInsertSchema(recurringOrderLo
 export type InsertRecurringOrderLog = z.infer<typeof insertRecurringOrderLogSchema>;
 export type RecurringOrderLogItem = typeof recurringOrderLogItems.$inferSelect;
 
+// Weekly composition is independent of commercial scope prices and quantities.
+export const contractLineFamilies = pgTable("contract_line_families", {
+  id: serial("id").primaryKey(), code: text("code").notNull().unique(),
+  name: text("name").notNull(), active: boolean("active").notNull().default(true),
+});
+export const contractProductLines = pgTable("contract_product_lines", {
+  id: serial("id").primaryKey(), familyId: integer("family_id").notNull().references(() => contractLineFamilies.id),
+  number: integer("number").notNull(), name: text("name").notNull(), active: boolean("active").notNull().default(true),
+}, t => ({ familyNumber: uniqueIndex("contract_product_lines_family_number").on(t.familyId, t.number) }));
+export const contractScopeLines = pgTable("contract_scope_lines", {
+  scopeId: integer("scope_id").primaryKey().references(() => contractScopes.id, { onDelete: "cascade" }),
+  lineId: integer("line_id").notNull().references(() => contractProductLines.id),
+});
+export const weeklyLineCompositions = pgTable("weekly_line_compositions", {
+  id: serial("id").primaryKey(), companyId: integer("company_id").notNull().references(() => companies.id),
+  lineId: integer("line_id").notNull().references(() => contractProductLines.id),
+  weekStart: date("week_start").notNull(), version: integer("version").notNull(),
+  status: text("status").notNull().default("DRAFT"), createdBy: integer("created_by").notNull().references(() => users.id),
+  publishedBy: integer("published_by").references(() => users.id), publishedAt: timestamp("published_at"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, t => ({ versionKey: uniqueIndex("weekly_line_compositions_version_key").on(t.companyId, t.lineId, t.weekStart, t.version) }));
+export const weeklyLineCompositionItems = pgTable("weekly_line_composition_items", {
+  id: serial("id").primaryKey(), compositionId: integer("composition_id").notNull().references(() => weeklyLineCompositions.id, { onDelete: "cascade" }),
+  productId: integer("product_id").notNull().references(() => products.id), quantity: numeric("quantity", { precision: 14, scale: 3 }).notNull(),
+}, t => ({ productKey: uniqueIndex("weekly_line_composition_items_product_key").on(t.compositionId, t.productId) }));
+export const contractLineOrderSnapshots = pgTable("contract_line_order_snapshots", {
+  orderItemId: integer("order_item_id").primaryKey().references(() => orderItems.id),
+  companyId: integer("company_id").notNull().references(() => companies.id),
+  lineId: integer("line_id").notNull().references(() => contractProductLines.id),
+  compositionId: integer("composition_id").references(() => weeklyLineCompositions.id),
+  snapshot: jsonb("snapshot").notNull(),
+});
+
 export function validateSchemaIntegrity(): void {
   const tables = [
     users,
@@ -2387,6 +2420,12 @@ export function validateSchemaIntegrity(): void {
     backupHistory,
     recurringOrderLogs,
     recurringOrderLogItems,
+    contractLineFamilies,
+    contractProductLines,
+    contractScopeLines,
+    weeklyLineCompositions,
+    weeklyLineCompositionItems,
+    contractLineOrderSnapshots,
   ];
 
   if (!tables.length) {

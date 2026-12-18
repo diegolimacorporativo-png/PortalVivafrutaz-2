@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useProducts } from "@/hooks/use-catalog";
 import { useToast } from "@/hooks/use-toast";
+import { useAuth } from "@/hooks/use-auth";
 import { fetchWithAuth } from "@/lib/fetchWithAuth";
 import { normalizeList, normalizeOne } from "@/lib/normalizeResponse";
 import {
@@ -33,6 +34,7 @@ export function ContractScopeManager({
   const { data: products } = useProducts();
   const queryClient = useQueryClient();
   const { toast } = useToast();
+  const { user } = useAuth();
 
   const { data: dbCategories } = useQuery<any[]>({
     queryKey: ["/api/categories"],
@@ -95,6 +97,41 @@ export function ContractScopeManager({
     staleTime: 2 * 60 * 1000,
     refetchOnWindowFocus: false,
   });
+  const { data: lineCatalog } = useQuery<any>({
+    queryKey: ["/api/contract-lines"],
+    queryFn: async () => {
+      const res = await fetchWithAuth("/api/contract-lines");
+      if (!res.ok) return { families: [], lines: [] };
+      return res.json();
+    },
+    enabled: !!company?.id,
+  });
+  const { data: scopeLineLinks, refetch: refetchScopeLines } = useQuery<Array<{ scopeId: number; lineId: number | null }>>({
+    queryKey: ["/api/contract-lines/companies", company?.id, "scopes"],
+    queryFn: async () => {
+      const res = await fetchWithAuth(`/api/contract-lines/companies/${company.id}/scopes`, {
+        headers: { "X-Empresa-Id": String(company.id) },
+      });
+      if (!res.ok) return [];
+      return res.json();
+    },
+    enabled: !!company?.id,
+  });
+  const canAssignLines = clientType?.toLowerCase() === "contratual" &&
+    ["MASTER", "ADMIN", "DIRECTOR", "DEVELOPER"].includes(user?.role ?? "");
+  const assignScopeLine = async (scopeId: number, rawLineId: string) => {
+    try {
+      const res = await fetchWithAuth(`/api/contract-lines/companies/${company.id}/scopes/${scopeId}`, {
+        method: "PUT", headers: { "Content-Type": "application/json", "X-Empresa-Id": String(company.id) },
+        body: JSON.stringify({ lineId: rawLineId ? Number(rawLineId) : null }),
+      });
+      if (!res.ok) throw new Error("Não foi possível vincular a linha ao escopo.");
+      await refetchScopeLines();
+      toast({ title: "Linha contratual atualizada" });
+    } catch (error: any) {
+      toast({ title: "Falha ao vincular linha", description: error.message, variant: "destructive" });
+    }
+  };
 
   const getProductsForCategory = (cat: string) => {
     const all = (products || []).filter((p: any) => p.active);
@@ -560,7 +597,17 @@ export function ContractScopeManager({
                           ? <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${catColor(s.scopeCategory, catNames)}`}>{s.scopeCategory}</span>
                           : <span className="text-xs text-muted-foreground italic">—</span>}
                       </span>
-                      <p className="text-sm font-medium text-foreground truncate">{product?.name || `Produto #${s.productId}`}</p>
+                      <div className="min-w-0"><p className="text-sm font-medium text-foreground truncate">{product?.name || `Produto #${s.productId}`}</p>
+                      {canAssignLines && <select aria-label={`Linha contratual do escopo ${s.id}`} className={`${selectCls} mt-1 max-w-full`}
+                        value={scopeLineLinks?.find(link => link.scopeId === s.id)?.lineId ?? ""}
+                        onChange={event => assignScopeLine(s.id, event.target.value)}>
+                        <option value="">Sem linha</option>
+                        {(lineCatalog?.lines ?? []).filter((line: any) => line.active && lineCatalog?.families?.some((f: any) => f.id === line.familyId && f.active)).map((line: any) => {
+                          const family = lineCatalog.families?.find((f: any) => f.id === line.familyId);
+                          return <option key={line.id} value={line.id}>{family?.name} · {line.name}</option>;
+                        })}
+                      </select>}
+                      </div>
                       <p className="text-xs text-muted-foreground">{product?.unit || "—"}</p>
                       <p className="text-sm font-bold text-right">{s.quantity}</p>
                       <p className="text-sm text-right text-foreground">

@@ -38,6 +38,22 @@ test("a soma das parcelas rastreadas corresponde ao total de cada produto", () =
   assert.equal(assessProductionPreview(result).canGenerate, true);
 });
 
+test("uma linha contratual pode gerar várias frutas para o mesmo item comercial sem falso bloqueio por duplicidade", () => {
+  const result = preview([source({
+    productionOrigin: "CONTRACT_FIXED", contractOccurrenceValid: true, quantity: 10, contractLineId: 8,
+    contractLineSnapshot: { id: 80, companyId: 1, lineId: 8, weekStart: "2026-11-02", version: 1, items: [
+      { productId: 11, productName: "Pera", category: "Frutas", unit: "UN", productionClassification: "IN_NATURA", isIndustrialized: false, quantity: 2 },
+      { productId: 12, productName: "Maçã", category: "Frutas", unit: "UN", productionClassification: "IN_NATURA", isIndustrialized: false, quantity: 1 },
+    ] },
+  })]);
+  const readiness = assessProductionPreview(result);
+  assert.equal(result.products.length, 2);
+  assert.equal(result.products.find(item => item.productName === "Pera")?.totalQuantity, 20);
+  assert.equal(result.products.find(item => item.productName === "Maçã")?.totalQuantity, 10);
+  assert.equal(readiness.indicators.itemCount, 1);
+  assert.equal(readiness.canGenerate, true);
+});
+
 test("divergência e item de origem duplicado bloqueiam o lote e aparecem no indicador", () => {
   const base = preview([source({ itemId: 1, quantity: 10 }), source({ itemId: 2, orderId: 102, quantity: 20 })]);
   const duplicateSource = {

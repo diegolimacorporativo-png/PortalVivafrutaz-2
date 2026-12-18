@@ -221,7 +221,7 @@ export async function runRecurringOrdersCron(options: { companyId?: number; date
           { source: "recurring-cron", tx },
         );
         const occurrence = await persistContractOccurrence(tx, {
-          companyId, weekKey, dayOfWeek, orderId: created.id,
+          companyId, weekKey, weekStart: calendar.mondayKey, dayOfWeek, orderId: created.id,
           contractId: sourceContract?.id ?? null, deliveryDate: deliveryKey,
           scopes: applicableScopes, totalValue: totalValue.toFixed(2),
         });

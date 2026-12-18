@@ -15,6 +15,7 @@ import {
 } from "./products";
 import { definition as usersModule, adminDefinition as usersAdminModule } from "./users";
 import { definition as productionModule } from "./production";
+import { contractLinesRouter } from "./contract-lines/contract-lines.routes";
 import { definition as securityModule } from "./security";
 
 /**
@@ -59,6 +60,7 @@ const MODULES: readonly ModuleDefinition[] = [
   productsModule,
   usersModule,
   productionModule,
+  { name: "contract-lines", basePath: "/api/contract-lines", router: contractLinesRouter },
   securityModule,
   // 🔜 Append future modules here:
   // salesModule, purchasesModule,

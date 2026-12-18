@@ -129,6 +129,7 @@ const ALL_TABS: { key: string; label: string; roles: string[] }[] = [
 ];
 
 const ROLES = [
+  { value: "PRODUCTION_MANAGER", label: "Gerente de Produção", desc: "Gerencia composições semanais", icon: ShieldCheck, color: "text-orange-700 bg-orange-100" },
   { value: "MASTER", label: "Master", desc: "Administrador global; mesmas permissões do Diretor", icon: Shield, color: "text-purple-700 bg-purple-100" },
   { value: "ADMIN", label: "Administrador", desc: "Gerencia contas internas e acessos administrativos autorizados", icon: Shield, color: "text-red-600 bg-red-100" },
   { value: "DIRECTOR", label: "Diretor", desc: "Administrador global; mesmas permissões do Master", icon: Crown, color: "text-yellow-700 bg-yellow-100" },

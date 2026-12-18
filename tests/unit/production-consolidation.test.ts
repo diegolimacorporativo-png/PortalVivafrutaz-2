@@ -60,6 +60,42 @@ test("preserva a classificação de industrializado na origem persistida do lote
   assert.equal(result.products[0].sources[0].isIndustrialized, true);
 });
 
+test("expands a company-specific published contract line into real production fruits", () => {
+  const result = consolidateProduction(date, [source({
+    productionOrigin: "CONTRACT_FIXED", contractOccurrenceValid: true,
+    companyId: 10, companyName: "Empresa A", quantity: 10, contractLineId: 4,
+    contractLineSnapshot: { id: 9, companyId: 10, lineId: 4, weekStart: "2026-11-02", version: 1,
+      items: [{ productId: 10, productName: "Pera", category: "Frutas In Natura", unit: "UN",
+        productionClassification: "IN_NATURA", isIndustrialized: false, quantity: 2 }] },
+  }), source({
+    itemId: 2, orderId: 101, productionOrigin: "CONTRACT_FIXED", contractOccurrenceValid: true,
+    companyId: 20, companyName: "Empresa B", quantity: 8, contractLineId: 4,
+    contractLineSnapshot: { id: 10, companyId: 20, lineId: 4, weekStart: "2026-11-02", version: 1,
+      items: [{ productId: 11, productName: "Mexerica", category: "Frutas In Natura", unit: "UN",
+        productionClassification: "IN_NATURA", isIndustrialized: false, quantity: 3 }] },
+  }), source({
+    itemId: 3, orderId: 102, productionOrigin: "CONTRACT_FIXED", contractOccurrenceValid: true,
+    companyId: 30, companyName: "Empresa C", quantity: 5, contractLineId: 4,
+    contractLineSnapshot: { id: 11, companyId: 30, lineId: 4, weekStart: "2026-11-02", version: 2,
+      items: [{ productId: 10, productName: "Pera", category: "Frutas In Natura", unit: "UN",
+        productionClassification: "IN_NATURA", isIndustrialized: false, quantity: 1 }] },
+  })], []);
+  assert.equal(result.products.length, 2);
+  assert.equal(result.products.find(product => product.productName === "Pera")?.totalQuantity, 25);
+  assert.equal(result.products.find(product => product.productName === "Mexerica")?.totalQuantity, 24);
+  assert.equal(result.products.find(product => product.productName === "Pera")?.sources[0].contractCompositionSnapshot?.companyId, 10);
+  assert.equal(result.pending.unidentifiedItems.length, 0);
+});
+
+test("contract line without a published composition stays blocked and is not exported as a fruit", () => {
+  const result = consolidateProduction(date, [source({
+    productionOrigin: "CONTRACT_FIXED", contractOccurrenceValid: true, contractLineId: 4,
+    contractLineSnapshot: null,
+  })], []);
+  assert.equal(result.products.length, 0);
+  assert.equal(result.pending.unidentifiedItems[0].reason, "COMPOSICAO_CONTRATUAL_NAO_PUBLICADA");
+});
+
 test("mantém embalagens Bio e P07 separadas no mesmo produto e preserva o endereço no snapshot de origem", () => {
   const result = consolidateProduction(date, [
     source({ itemId: 1, subCategoryId: 11, subCategoryName: "Pote biodegradável 100g", deliveryAddressId: 71, deliveryAddress: {

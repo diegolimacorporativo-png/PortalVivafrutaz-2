@@ -1,5 +1,6 @@
 import { asc, eq } from "drizzle-orm";
-import { orderItems, recurringOrderLogItems, recurringOrderLogs } from "@shared/schema";
+import { orderItems, recurringOrderLogItems, recurringOrderLogs, contractScopeLines,
+  contractLineOrderSnapshots } from "@shared/schema";
 
 export type ContractOccurrenceScope = { id: number; productId: number; quantity: number | null };
 
@@ -10,6 +11,7 @@ export async function persistContractOccurrence(
     weekKey: string;
     dayOfWeek: string;
     deliveryDate: string;
+    weekStart: string;
     contractId: number | null;
     orderId: number;
     scopes: ContractOccurrenceScope[];
@@ -41,6 +43,17 @@ export async function persistContractOccurrence(
     orderItemId: materializedItems[index].id,
     quantity: Number(scope.quantity ?? 1),
   })));
+  // Keep the line identity with each commercial occurrence. The published
+  // composition is resolved when production processes the delivery date.
+  for (const [index, scope] of input.scopes.entries()) {
+    const [link] = await tx.select().from(contractScopeLines).where(eq(contractScopeLines.scopeId, scope.id));
+    if (!link) continue;
+    await tx.insert(contractLineOrderSnapshots).values({
+      orderItemId: materializedItems[index].id, companyId: input.companyId,
+      lineId: link.lineId, compositionId: null,
+      snapshot: { scopeId: scope.id, scopeQuantity: Number(scope.quantity ?? 1), weekStart: input.weekStart },
+    });
+  }
   return occurrence;
 }
 

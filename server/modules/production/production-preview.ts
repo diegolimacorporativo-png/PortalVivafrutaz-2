@@ -36,6 +36,7 @@ export function fingerprintProductionConsolidation(consolidation: ProductionCons
 export function assessProductionPreview(consolidation: ProductionConsolidation): ProductionPreviewReadiness {
   const sources = consolidation.products.flatMap((product) => product.sources);
   const itemIds = sources.map((source) => source.itemId);
+  const sourceProductKeys = sources.map((source) => `${source.itemId}:${source.productId}`);
   const pending = consolidation.pending;
   const pendingCount = pending.missingContractOccurrences.length + pending.unidentifiedItems.length +
     pending.unclassifiedItems.length + pending.ineligibleOrders.length + pending.inconsistentOrigins.length;
@@ -54,8 +55,8 @@ export function assessProductionPreview(consolidation: ProductionConsolidation):
     }
     if (product.sources.length === 0) blockers.push(`${product.productName} não possui itens de origem.`);
   }
-  const duplicateItemCount = itemIds.length - new Set(itemIds).size;
-  if (duplicateItemCount > 0) blockers.push("Um item de pedido aparece mais de uma vez na composição.");
+  const duplicateItemCount = sourceProductKeys.length - new Set(sourceProductKeys).size;
+  if (duplicateItemCount > 0) blockers.push("O mesmo produto aparece duplicado para um item de pedido na composição.");
 
   const indicators: ProductionPreviewIndicators = {
     productCount: consolidation.products.length,

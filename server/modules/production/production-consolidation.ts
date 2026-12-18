@@ -1,7 +1,12 @@
 import { isProductionOrderEligible, type ProductionOrderOrigin } from "./production-eligibility";
 import { resolveProductionClassification } from "../../../shared/production-classification";
+import { expandContractLineSource } from "../contract-lines/line-composition-snapshot";
+import { contractCalendar } from "../../jobs/contract-calendar";
 
 export interface ProductionConsolidationSource {
+  contractLineId?: number | null;
+  contractCompositionId?: number | null;
+  contractLineSnapshot?: { id: number; companyId: number; lineId: number; weekStart: string; version: number; items: Array<{ productId: number; productName: string; category: string; unit: string; productionClassification: "IN_NATURA" | "PROCESSADOS"; isIndustrialized: boolean; quantity: number }> } | null;
   itemId: number;
   orderId: number;
   orderCode: string | null;
@@ -35,10 +40,12 @@ export interface ProductionConsolidationSource {
   productionOrigin: ProductionOrderOrigin;
   specialRequestApprovedAndMaterialized: boolean;
   contractOccurrenceValid: boolean;
+  contractCompositionSnapshot?: ProductionSourceBreakdown["contractCompositionSnapshot"];
 }
 
 export interface ProductionSourceBreakdown {
   itemId: number;
+  productId: number;
   orderId: number;
   orderCode: string;
   companyId: number;
@@ -53,6 +60,11 @@ export interface ProductionSourceBreakdown {
   isIndustrialized?: boolean;
   deliveryAddressId?: number | null;
   deliveryAddress?: ProductionConsolidationSource["deliveryAddress"];
+  contractLineId?: number;
+  contractCompositionSnapshot?: {
+    compositionId: number; companyId: number; lineId: number; weekStart: string; version: number;
+    commercialQuantity: number; quantityPerUnit: number;
+  };
 }
 
 export interface MissingContractOccurrence {
@@ -91,6 +103,7 @@ export interface ProductionConsolidation {
     unidentifiedItems: Array<{
       itemId: number; orderId: number; orderCode: string | null; companyId: number;
       companyName: string; sourceDescription: string | null; quantity: number; reason: string;
+      contractLineId?: number | null; contractLineSnapshot?: ProductionConsolidationSource["contractLineSnapshot"];
     }>;
     unclassifiedItems: Array<{
       itemId: number; orderId: number; orderCode: string | null; companyId: number;
@@ -179,78 +192,96 @@ export function consolidateProduction(
       continue;
     }
 
-    const quantity = Number(row.quantity);
-    if (!Number.isFinite(quantity) || quantity <= 0) {
-      unidentified.push({
-        itemId: row.itemId, orderId: row.orderId, orderCode: row.orderCode,
+    const commercialQuantity = Number(row.quantity);
+    if (!Number.isFinite(commercialQuantity) || commercialQuantity <= 0) {
+      unidentified.push({ itemId: row.itemId, orderId: row.orderId, orderCode: row.orderCode,
         companyId: row.companyId, companyName: row.companyName,
         sourceDescription: row.sourceDescriptionSnapshot ?? row.productName,
-        quantity: Number.isFinite(quantity) ? quantity : 0,
-        reason: "QUANTIDADE_INVALIDA",
-      });
+        quantity: Number.isFinite(commercialQuantity) ? commercialQuantity : 0, reason: "QUANTIDADE_INVALIDA" });
       continue;
     }
-    if (!row.productId || !row.productName) {
-      unidentified.push({
-        itemId: row.itemId, orderId: row.orderId, orderCode: row.orderCode,
-        companyId: row.companyId, companyName: row.companyName,
-        sourceDescription: row.sourceDescriptionSnapshot ?? row.productName,
-        quantity,
-        reason: "PRODUTO_OFICIAL_NAO_ENCONTRADO",
-      });
-      continue;
-    }
-    const productionClassification = resolveProductionClassification(row.category, row.productionClassification);
 
-    // Canonical productId and exact catalog unit are both part of the group
-    // identity. Aliases have already resolved to productId upstream; fuzzy
-    // similarity never merges separate catalog IDs here.
-    const unit = String(row.unit ?? "").trim();
-    // Preserve packaging/subcategory variants (e.g. Bio vs P07) as distinct
-    // production rows while still consolidating identical catalog items.
-    // Subcategory IDs can be company-scoped. Consolidate equivalent catalog
-    // labels across tenants, while keeping named packaging variants separate.
-    let normalizedSubCategory = String(row.subCategoryName ?? "").normalize("NFD")
-      .replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("pt-BR").replace(/\s+/g, " ").trim();
-    const packageWeight = normalizedSubCategory.match(/\b\d+(?:[.,]\d+)?\s*(?:g|kg|ml|l)\b/)?.[0].replace(/\s+/g, "") ?? "";
-    if (/\b(?:bio|biodegradavel)\b/.test(normalizedSubCategory)) normalizedSubCategory = `packaging:bio:${packageWeight}`;
-    else if (/\b(?:p07|plastico|plastica)\b/.test(normalizedSubCategory)) normalizedSubCategory = `packaging:plastic:${packageWeight}`;
-    const subCategoryKey = normalizedSubCategory || `legacy-id:${row.subCategoryId ?? "none"}`;
-    const isIndustrialized = row.isIndustrialized === true;
-    const groupKey = `${row.productId}:${unit}:${productionClassification}:${subCategoryKey}:industrialized=${isIndustrialized}`;
-    const group = productGroups.get(groupKey) ?? {
-      productId: row.productId,
-      productName: row.productName,
-      category: row.category,
-      subCategoryId: row.subCategoryId ?? null,
-      subCategoryName: row.subCategoryName ?? null,
-      productionClassification,
-      unit,
-      totalQuantity: 0,
-      sources: [],
-      routeBreakdown: [],
-    };
-    if (group.subCategoryId !== (row.subCategoryId ?? null)) group.subCategoryId = null;
-    group.totalQuantity += quantity;
-    const route = routeByCompany.get(row.companyId);
-    group.sources.push({
-      itemId: row.itemId,
-      orderId: row.orderId,
-      orderCode: row.orderCode ?? `#${row.orderId}`,
-      companyId: row.companyId,
-      companyName: row.companyName,
-      deliveryDate: dateOnly(row.deliveryDate),
-      quantity,
-      origin: row.productionOrigin!,
-      routeId: route?.id ?? null,
-      routeName: route?.name ?? "Sem Rota",
-      subCategoryId: row.subCategoryId ?? null,
-      subCategoryName: row.subCategoryName ?? null,
-      isIndustrialized,
-      deliveryAddressId: row.deliveryAddressId ?? null,
-      deliveryAddress: row.deliveryAddress ?? null,
-    });
-    productGroups.set(groupKey, group);
+    let productionRows: Array<any> = [row];
+    if (row.contractLineId != null) {
+      const composition = row.contractLineSnapshot;
+      if (!composition) {
+        unidentified.push({ itemId: row.itemId, orderId: row.orderId, orderCode: row.orderCode,
+          companyId: row.companyId, companyName: row.companyName,
+          sourceDescription: row.sourceDescriptionSnapshot ?? row.productName, quantity: commercialQuantity,
+          reason: "COMPOSICAO_CONTRATUAL_NAO_PUBLICADA", contractLineId: row.contractLineId, contractLineSnapshot: null });
+        continue;
+      }
+      const expectedWeek = contractCalendar(dateOnly(row.deliveryDate)).mondayKey;
+      if (composition.companyId !== row.companyId || composition.lineId !== row.contractLineId ||
+        composition.weekStart !== expectedWeek || !composition.items.length ||
+        composition.items.some(item => !item.unit || !item.productionClassification)) {
+        unidentified.push({ itemId: row.itemId, orderId: row.orderId, orderCode: row.orderCode,
+          companyId: row.companyId, companyName: row.companyName,
+          sourceDescription: row.sourceDescriptionSnapshot ?? row.productName, quantity: commercialQuantity,
+          reason: "COMPOSICAO_CONTRATUAL_INVALIDA", contractLineId: row.contractLineId, contractLineSnapshot: composition });
+        continue;
+      }
+      try {
+        productionRows = expandContractLineSource({
+          itemId: row.itemId, orderId: row.orderId, orderCode: row.orderCode,
+          companyId: row.companyId, companyName: row.companyName, deliveryDate: row.deliveryDate,
+          quantity: commercialQuantity, productionOrigin: row.productionOrigin ?? "",
+          deliveryAddressId: row.deliveryAddressId, deliveryAddress: row.deliveryAddress,
+        }, composition);
+      } catch {
+        unidentified.push({ itemId: row.itemId, orderId: row.orderId, orderCode: row.orderCode,
+          companyId: row.companyId, companyName: row.companyName,
+          sourceDescription: row.sourceDescriptionSnapshot ?? row.productName, quantity: commercialQuantity,
+          reason: "COMPOSICAO_CONTRATUAL_INVALIDA", contractLineId: row.contractLineId, contractLineSnapshot: composition });
+        continue;
+      }
+    }
+
+    for (const productRow of productionRows) {
+      const quantity = Number(productRow.quantity);
+      if (!Number.isFinite(quantity) || quantity <= 0 || !productRow.productId || !productRow.productName) {
+        unidentified.push({ itemId: row.itemId, orderId: row.orderId, orderCode: row.orderCode,
+          companyId: row.companyId, companyName: row.companyName,
+          sourceDescription: row.sourceDescriptionSnapshot ?? row.productName, quantity,
+          reason: !productRow.productId || !productRow.productName ? "PRODUTO_OFICIAL_NAO_ENCONTRADO" : "QUANTIDADE_INVALIDA",
+          contractLineId: row.contractLineId ?? null, contractLineSnapshot: row.contractLineSnapshot ?? null });
+        continue;
+      }
+      const productionClassification = resolveProductionClassification(productRow.category, productRow.productionClassification);
+      if (!productionClassification) {
+        unclassified.push({ itemId: row.itemId, orderId: row.orderId, orderCode: row.orderCode,
+          companyId: row.companyId, companyName: row.companyName, productId: productRow.productId,
+          productName: productRow.productName, quantity });
+        continue;
+      }
+      const unit = String(productRow.unit ?? "").trim();
+      let normalizedSubCategory = String(productRow.subCategoryName ?? "").normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("pt-BR").replace(/\s+/g, " ").trim();
+      const packageWeight = normalizedSubCategory.match(/\b\d+(?:[.,]\d+)?\s*(?:g|kg|ml|l)\b/)?.[0].replace(/\s+/g, "") ?? "";
+      if (/\b(?:bio|biodegradavel)\b/.test(normalizedSubCategory)) normalizedSubCategory = `packaging:bio:${packageWeight}`;
+      else if (/\b(?:p07|plastico|plastica)\b/.test(normalizedSubCategory)) normalizedSubCategory = `packaging:plastic:${packageWeight}`;
+      const subCategoryKey = normalizedSubCategory || `legacy-id:${productRow.subCategoryId ?? "none"}`;
+      const isIndustrialized = productRow.isIndustrialized === true;
+      const groupKey = `${productRow.productId}:${unit}:${productionClassification}:${subCategoryKey}:industrialized=${isIndustrialized}`;
+      const group: ProductionConsolidation["products"][number] = productGroups.get(groupKey) ?? {
+        productId: productRow.productId, productName: productRow.productName, category: productRow.category,
+        subCategoryId: productRow.subCategoryId ?? null, subCategoryName: productRow.subCategoryName ?? null,
+        productionClassification, unit, totalQuantity: 0, sources: [], routeBreakdown: [],
+      };
+      if (group.subCategoryId !== (productRow.subCategoryId ?? null)) group.subCategoryId = null;
+      group.totalQuantity += quantity;
+      const route = routeByCompany.get(row.companyId);
+      group.sources.push({
+        itemId: row.itemId, productId: productRow.productId, orderId: row.orderId, orderCode: row.orderCode ?? `#${row.orderId}`,
+        companyId: row.companyId, companyName: row.companyName, deliveryDate: dateOnly(row.deliveryDate), quantity,
+        origin: row.productionOrigin!, routeId: route?.id ?? null, routeName: route?.name ?? "Sem Rota",
+        subCategoryId: productRow.subCategoryId ?? null, subCategoryName: productRow.subCategoryName ?? null,
+        isIndustrialized, deliveryAddressId: row.deliveryAddressId ?? null, deliveryAddress: row.deliveryAddress ?? null,
+        ...(row.contractLineId != null ? { contractLineId: row.contractLineId } : {}),
+        ...(productRow.contractCompositionSnapshot ? { contractCompositionSnapshot: productRow.contractCompositionSnapshot } : {}),
+      });
+      productGroups.set(groupKey, group);
+    }
   }
 
   const products = Array.from(productGroups.values()).map((group) => {

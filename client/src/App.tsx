@@ -103,6 +103,7 @@ import AdminBanco from "@/pages/admin/banco";
 import AdminAiDeveloper from "@/pages/admin/ai-developer";
 import AdminLogisticsIntelligence from "@/pages/admin/logistics-intelligence";
 import AdminProduction from "@/pages/admin/production";
+import ContractLines from "@/pages/admin/contract-lines";
 import AdminDriverPanel from "@/pages/admin/driver-panel";
 import GpsTracking from "@/pages/admin/gps-tracking";
 import TrackDelivery from "@/pages/track";
@@ -421,6 +422,9 @@ function Router() {
       </Route>
       <Route path="/admin/internal-incidents">
         {() => <ProtectedRoute component={AdminInternalIncidents} role="admin" allowedRoles={['MASTER', 'ADMIN', 'DIRECTOR', 'DEVELOPER', 'OPERATIONS_MANAGER', 'LOGISTICS']} tabKey="internal-incidents" />}
+      </Route>
+      <Route path="/admin/contract-lines">
+        {() => <ProtectedRoute component={ContractLines} role="admin" allowedRoles={['MASTER','ADMIN','DIRECTOR','DEVELOPER','PRODUCTION_MANAGER','OPERATIONS_MANAGER','PURCHASE_MANAGER']} tabKey="contract-lines" />}
       </Route>
       <Route path="/admin/production">
         {() => <ProtectedRoute component={AdminProduction} role="admin" allowedRoles={['ADMIN', 'DIRECTOR', 'DEVELOPER', 'OPERATIONS_MANAGER', 'PURCHASE_MANAGER', 'LOGISTICS']} tabKey="production" />}

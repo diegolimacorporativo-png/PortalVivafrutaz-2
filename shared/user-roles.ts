@@ -6,6 +6,7 @@ export const USER_ROLE_VALUES = [
   "DEVELOPER",
   "MANAGER", // legacy management profile still used by email administration routes
   "OPERATIONS_MANAGER",
+  "PRODUCTION_MANAGER",
   "PURCHASE_MANAGER",
   "FINANCEIRO",
   "LOGISTICS",
@@ -151,6 +152,7 @@ export const CROSS_COMPANY_STAFF_ROLES = [
 export const TENANT_ASSIGNABLE_USER_ROLES = [
   "MANAGER",
   "OPERATIONS_MANAGER",
+  "PRODUCTION_MANAGER",
   "PURCHASE_MANAGER",
   "FINANCEIRO",
   "LOGISTICS",

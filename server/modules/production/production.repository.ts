@@ -12,6 +12,9 @@ import {
   recurringOrderLogs,
   recurringOrderLogItems,
   contractScopes,
+  contractLineOrderSnapshots,
+  weeklyLineCompositions,
+  weeklyLineCompositionItems,
   contratosClientes,
   specialOrderRequests,
   companyAddresses,
@@ -24,6 +27,8 @@ import type {
   ProductionBatchItem,
 } from "@shared/schema";
 import { isProductionOrderEligible } from "./production-eligibility";
+import { selectLineComposition } from "../contract-lines/line-composition-snapshot";
+import { resolveProductionClassification } from "../../../shared/production-classification";
 import type { ProductionConsolidationSource, MissingContractOccurrence } from "./production-consolidation";
 import { assertProductionGlobalAccess } from "./production-authorization";
 import { isManualCatalogSelectionCompatible } from "./manual-catalog-scope.policy";
@@ -51,6 +56,11 @@ export interface OrderBreakdownEntry {
   excludedFromExport?: boolean;
   manualPackaging?: "BIO_100G" | "P07_PLASTIC_100G" | "POT_200G" | "PET" | "KG";
   manualMappingAudit?: { userId: number; at: string; justification: string };
+  contractLineId?: number;
+  contractCompositionSnapshot?: {
+    compositionId: number; companyId: number; lineId: number; weekStart: string; version: number;
+    commercialQuantity: number; quantityPerUnit: number;
+  };
   routeId?: number | null;
   routeName?: string;
   subCategoryId?: number | null;
@@ -215,10 +225,14 @@ export const productionRepository = {
             )),
         ),
         contractOccurrenceValid: contractualOccurrenceForItem(productionDate, executor),
+        contractLineId: contractLineOrderSnapshots.lineId,
+        contractLineCompanyId: contractLineOrderSnapshots.companyId,
+        contractCompositionId: contractLineOrderSnapshots.compositionId,
       })
       .from(orderItems)
       .innerJoin(orders, eq(orderItems.orderId, orders.id))
       .leftJoin(products, eq(orderItems.productId, products.id))
+      .leftJoin(contractLineOrderSnapshots, eq(contractLineOrderSnapshots.orderItemId, orderItems.id))
       .innerJoin(companies, eq(orders.companyId, companies.id))
       .leftJoin(companyAddresses, and(
         eq(companyAddresses.id, orders.deliveryAddressId),
@@ -226,6 +240,38 @@ export const productionRepository = {
       ))
       .where(sql`DATE(${orders.deliveryDate}) = ${productionDate}`);
 
+    const lineIds = [...new Set<number>(rows.map((row: any) => row.contractLineId).filter((value: any): value is number => Number.isInteger(value)))];
+    const companyIds = [...new Set<number>(rows.map((row: any) => row.companyId).filter((value: any): value is number => Number.isInteger(value)))];
+    const weekStart = contractCalendar(productionDate).mondayKey;
+    const compositionRows = lineIds.length ? await executor.select({
+      id: weeklyLineCompositions.id, companyId: weeklyLineCompositions.companyId,
+      lineId: weeklyLineCompositions.lineId, weekStart: weeklyLineCompositions.weekStart,
+      version: weeklyLineCompositions.version, status: weeklyLineCompositions.status, publishedAt: weeklyLineCompositions.publishedAt,
+      productId: weeklyLineCompositionItems.productId, productName: products.name, category: products.category,
+      unit: products.unit, productionClassification: products.productionClassification, isIndustrialized: products.isIndustrialized,
+      quantity: weeklyLineCompositionItems.quantity,
+    }).from(weeklyLineCompositions)
+      .leftJoin(weeklyLineCompositionItems, eq(weeklyLineCompositionItems.compositionId, weeklyLineCompositions.id))
+      .leftJoin(products, eq(products.id, weeklyLineCompositionItems.productId))
+      .where(and(inArray(weeklyLineCompositions.lineId, lineIds), inArray(weeklyLineCompositions.companyId, companyIds), eq(weeklyLineCompositions.weekStart, weekStart),
+        eq(weeklyLineCompositions.status, "PUBLISHED")))
+      .orderBy(desc(weeklyLineCompositions.version)) : [];
+    const compositionMap = new Map<number, any>();
+    for (const row of compositionRows as any[]) {
+      const composition = compositionMap.get(row.id) ?? { id: row.id, companyId: row.companyId, lineId: row.lineId, weekStart: String(row.weekStart).slice(0, 10),
+        version: row.version, status: row.status, publishedAt: row.publishedAt, items: [] };
+      if (row.productId != null) {
+        const productionClassification = resolveProductionClassification(row.category, row.productionClassification);
+        composition.items.push({ productId: row.productId, productName: row.productName, category: row.category,
+          unit: row.unit, productionClassification, isIndustrialized: row.isIndustrialized === true, quantity: Number(row.quantity) });
+      }
+      compositionMap.set(row.id, composition);
+    }
+    const compositionsByLine = new Map<string, any[]>();
+    for (const composition of compositionMap.values()) {
+      const key = `${composition.companyId}:${composition.lineId}`;
+      compositionsByLine.set(key, [...(compositionsByLine.get(key) ?? []), composition]);
+    }
     return rows.map((row: any) => ({
       ...row,
       quantity: Number(row.quantity),
@@ -238,6 +284,8 @@ export const productionRepository = {
       deliveryAddress: row.deliveryAddress?.id ? row.deliveryAddress : null,
       specialRequestApprovedAndMaterialized: row.specialRequestApprovedAndMaterialized === true,
       contractOccurrenceValid: row.contractOccurrenceValid === true,
+      contractLineSnapshot: selectLineComposition(row.companyId, row.contractLineId, weekStart, row.contractCompositionId,
+        compositionsByLine.get(`${row.companyId}:${row.contractLineId}`) ?? []),
     }));
   },
 
@@ -578,6 +626,30 @@ export const productionRepository = {
     orderBreakdown: OrderBreakdownEntry[]; routeBreakdown: RouteBreakdownEntry[];
   }>): Promise<BatchWithItems> {
     assertProductionGlobalAccess();
+    const snapshotsToPin = new Map<number, NonNullable<OrderBreakdownEntry["contractCompositionSnapshot"]>>();
+    for (const item of itemsData) for (const source of item.orderBreakdown) {
+      if (source.itemId != null && source.contractCompositionSnapshot) {
+        snapshotsToPin.set(source.itemId, source.contractCompositionSnapshot);
+      }
+    }
+    for (const [orderItemId, snapshot] of snapshotsToPin) {
+      await tx.update(contractLineOrderSnapshots).set({
+        compositionId: snapshot.compositionId,
+        snapshot: {
+          scopeQuantity: snapshot.commercialQuantity,
+          companyId: snapshot.companyId,
+          lineId: snapshot.lineId,
+          weekStart: snapshot.weekStart,
+          compositionId: snapshot.compositionId,
+          version: snapshot.version,
+        },
+      }).where(and(
+        eq(contractLineOrderSnapshots.orderItemId, orderItemId),
+        eq(contractLineOrderSnapshots.companyId, snapshot.companyId),
+        eq(contractLineOrderSnapshots.lineId, snapshot.lineId),
+        isNull(contractLineOrderSnapshots.compositionId),
+      ));
+    }
     const [batch] = await tx.insert(productionBatches).values({
       empresaId: null,
       productionDate,
