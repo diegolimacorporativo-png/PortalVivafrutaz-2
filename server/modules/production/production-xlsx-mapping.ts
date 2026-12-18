@@ -103,10 +103,14 @@ export function resolveHygieneStatus(
   return textStatus ?? colorStatus;
 }
 
-// Reviewed exact alias from the current catalog to the official In Natura header.
-const IN_NATURA_HEADER_ALIASES: Readonly<Record<string, string>> = {
-  "pessego nacional inicio safra": "pessego",
-};
+/** Seasonal annotations describe availability, not a different fruit.
+ * Keep variety, weight and packaging markers for the existing discriminators. */
+function fruitIdentity(value: string): string {
+  return normalize(value)
+    .replace(/\b(?:inicio|fim|final|meio) (?:de )?safra\b/g, " ")
+    .replace(/\bnacional\b/g, " ")
+    .trim().replace(/\s+/g, " ");
+}
 
 function hasBioMarker(value: string): boolean {
   return /\b(?:bio|biodegrad[aá]vel)\b/i.test(value);
@@ -150,9 +154,9 @@ export function resolveInNaturaHeader(
     if (matching.length !== 1) return { status: "ambiguous" };
     return { column: matching[0].column, status: "matched" };
   }
-  const productKey = IN_NATURA_HEADER_ALIASES[normalizedProduct] ?? normalizedProduct;
+  const productKey = fruitIdentity(productName);
   if (!productKey) return { status: "unmatched" };
-  let matching = candidates.filter((candidate) => normalize(candidate.header) === productKey);
+  let matching = candidates.filter((candidate) => fruitIdentity(candidate.header) === productKey);
 
   // Packaging markers are discriminators only when the official header itself
   // explicitly records that marker. Never infer a plastic/Bio column by name.

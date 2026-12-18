@@ -34,6 +34,17 @@ test("maps the reviewed Pêssego Nacional início safra catalog name to the uniq
   ], "Frutas In Natura higienizadas"), { column: 31, status: "matched" });
 });
 
+test("seasonal notes do not create separate fruit identities", () => {
+  const headers = [{ column: 10, header: "BANANA NANICA" }, { column: 11, header: "BANANA PRATA" }];
+  assert.deepEqual(resolveInNaturaHeader("Banana Nanica (início de safra)", null, headers), { column: 10, status: "matched" });
+  assert.deepEqual(resolveInNaturaHeader("Banana Prata - fim de safra", null, headers), { column: 11, status: "matched" });
+  assert.deepEqual(resolveInNaturaHeader("Banana Ouro (início safra)", null, headers), { status: "unmatched" });
+  assert.deepEqual(resolveInNaturaHeader("Pêssego Nacional (início safra)", null, [
+    { column: 1, header: "PÊSSEGO", hygieneStatus: "HIGIENIZADA" },
+    { column: 2, header: "PÊSSEGO", hygieneStatus: "NAO_HIGIENIZADA" },
+  ], "Frutas In Natura não higienizadas"), { column: 2, status: "matched" });
+});
+
 test("maps Porção de Morango to the conventional official Morango 50g column", () => {
   assert.deepEqual(resolveInNaturaHeader("Porção de Morango", null, [
     { column: 54, header: "Morango 50g" },
