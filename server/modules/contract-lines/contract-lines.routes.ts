@@ -55,7 +55,7 @@ function validateCompositionBody(body: unknown) {
 }
 
 async function assertLineAssignedToCompany(executor: any, companyId: number, lineId: number) {
-  const [assigned] = await executor.select({ id: lines.id }).from(links)
+  const [assigned] = await executor.select({ id: links.lineId }).from(links)
     .innerJoin(contractScopes, eq(contractScopes.id, links.scopeId))
     .where(and(eq(contractScopes.companyId, companyId), eq(links.lineId, lineId))).limit(1).for("share");
   if (!assigned) throw new BadRequestError("A linha não está vinculada ao escopo desta empresa.");

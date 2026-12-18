@@ -340,6 +340,27 @@ export function validateIsolatedPreviewDatabaseUrl(
   return databaseUrl;
 }
 
+export function validateIsolatedPreviewApiUrl(rawUrl: string | undefined): URL {
+  if (!rawUrl?.trim()) {
+    throw new Error("ISOLATED_PREVIEW_API_URL é obrigatório para o teste integrado local.");
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch {
+    throw new Error("ISOLATED_PREVIEW_API_URL não é uma URL válida.");
+  }
+  if (
+    parsed.protocol !== "http:" ||
+    !["127.0.0.1", "localhost"].includes(parsed.hostname) ||
+    parsed.username || parsed.password || parsed.search || parsed.hash ||
+    !["", "/"].includes(parsed.pathname)
+  ) {
+    throw new Error("A API de preview deve usar HTTP local, sem credenciais ou parâmetros.");
+  }
+  return parsed;
+}
+
 export type IsolatedPreviewDatabaseIdentity = {
   database: string;
   username: string;

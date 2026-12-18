@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   assertIsolatedPreviewDatabaseIdentity,
+  validateIsolatedPreviewApiUrl,
   validateIsolatedPreviewDatabaseUrl,
 } from "../../server/core/runtimeMode";
 
@@ -30,6 +31,22 @@ test("preview isolado falha fechado fora de development", () => {
       () => validateIsolatedPreviewDatabaseUrl(localPreviewUrl, nodeEnv),
       /só é permitido com NODE_ENV=development/,
     );
+  }
+});
+
+test("URL HTTP integrada aceita apenas loopback", () => {
+  assert.equal(validateIsolatedPreviewApiUrl("http://127.0.0.1:5001").port, "5001");
+  assert.equal(validateIsolatedPreviewApiUrl("http://localhost:5000/").hostname, "localhost");
+  for (const url of [
+    undefined,
+    "not-a-url",
+    "https://127.0.0.1:5001",
+    "http://example.com:5001",
+    "http://user:secret@127.0.0.1:5001",
+    "http://127.0.0.1:5001/api",
+    "http://127.0.0.1:5001/?x=1",
+  ]) {
+    assert.throws(() => validateIsolatedPreviewApiUrl(url));
   }
 });
 

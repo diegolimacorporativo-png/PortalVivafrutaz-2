@@ -551,7 +551,7 @@ test(
         try {
           await assert.rejects(() => runWithTenant(requestContext, () =>
             ordersService.createWithDelivery(
-              { companyId, deliveryDate: "2026-10-30", items: [] },
+              { companyId, deliveryDate: "2026-10-30", weekReference: `isolated-${runId}`, items: [] },
               { userId: adminId, companyId, role: "ADMIN" },
             ),
           ));
@@ -567,7 +567,7 @@ test(
 
         const created = await runWithTenant(requestContext, () =>
           ordersService.createWithDelivery(
-            { companyId, deliveryDate: "2026-10-30", items: [] },
+            { companyId, deliveryDate: "2026-10-30", weekReference: `isolated-${runId}`, items: [] },
             { userId: adminId, companyId, role: "ADMIN" },
           ),
         );
