@@ -482,6 +482,7 @@ export default function AdminProduction() {
   const [printMode, setPrintMode] = useState<PrintMode>("all");
   const [deleteTarget, setDeleteTarget] = useState<number | null>(null);
   const [generateOpen, setGenerateOpen] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
   const [exportingWorkbook, setExportingWorkbook] = useState<"in-natura" | "processed" | null>(null);
   const [processedExportOpen, setProcessedExportOpen] = useState(false);
   const [processedShift, setProcessedShift] = useState<"morning" | "afternoon" | "">("");
@@ -943,6 +944,9 @@ export default function AdminProduction() {
           >
             {prepareContractsMutation.isPending ? "Preparando..." : "Preparar contratos da data"}
           </Button>
+          <Button variant="outline" disabled={!consolidationQuery.data} onClick={() => setPreviewOpen(true)}>
+            Visualizar prévia da planilha
+          </Button>
           <Button
             onClick={() => setGenerateOpen(true)}
             className="bg-orange-500 hover:bg-orange-600 text-white"
@@ -953,6 +957,54 @@ export default function AdminProduction() {
           </Button>
         </div>
       </div>
+
+      <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>
+        <DialogContent className="max-w-3xl max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Prévia da planilha · {selectedDate}</DialogTitle>
+          </DialogHeader>
+          <p className="text-sm text-muted-foreground">
+            Pedidos elegíveis e escopos contratuais pendentes da data. A prévia não cria um lote.
+          </p>
+          <Table>
+            <TableHeader><TableRow>
+              <TableHead>Empresa</TableHead><TableHead>Produto</TableHead>
+              <TableHead>Quantidade</TableHead><TableHead>Pedido</TableHead>
+            </TableRow></TableHeader>
+            <TableBody>
+              {(consolidationQuery.data?.products ?? []).flatMap((product) =>
+                product.sources.map((source) => ({ product, source })))
+                .sort((a, b) => a.source.companyName.localeCompare(b.source.companyName) ||
+                  a.product.productName.localeCompare(b.product.productName))
+                .map(({ product, source }) => (
+                  <TableRow key={source.itemId}>
+                    <TableCell>{source.companyName}</TableCell>
+                    <TableCell>{product.productName}{product.subCategoryName ? ` — ${product.subCategoryName}` : ""}</TableCell>
+                    <TableCell>{fmt(source.quantity)} {product.unit}</TableCell>
+                    <TableCell>{source.orderCode}</TableCell>
+                  </TableRow>
+                ))}
+              {(consolidationQuery.data?.pending.missingContractOccurrences ?? []).map((item) => (
+                <TableRow key={`pending-${item.companyId}-${item.contractScopeId}`}>
+                  <TableCell>{item.companyName}</TableCell>
+                  <TableCell>{item.productName ?? "Produto não identificado"}</TableCell>
+                  <TableCell>{fmt(item.quantity)}</TableCell>
+                  <TableCell className="text-amber-700">Pendente de vínculo contratual</TableCell>
+                </TableRow>
+              ))}
+              {!consolidationQuery.data?.products.length && !consolidationQuery.data?.pending.missingContractOccurrences.length && (
+                <TableRow><TableCell colSpan={4}>Nenhum pedido elegível materializado nesta data.</TableCell></TableRow>
+              )}
+            </TableBody>
+          </Table>
+          {!!consolidationQuery.data?.blockers.length && (
+            <div className="rounded border border-amber-300 p-3 text-sm">
+              <strong>Geração do lote bloqueada</strong>
+              <ul className="ml-5 list-disc">{consolidationQuery.data.blockers.map((reason) => <li key={reason}>{reason}</li>)}</ul>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
 
       {hasBatch && (
         <Card className="border-blue-200 bg-blue-50/50">
@@ -996,6 +1048,58 @@ export default function AdminProduction() {
                 {consolidationQuery.data.indicators.pendingCount} pendência(s) · {consolidationQuery.data.indicators.inconsistencyCount} inconsistência(s)
               </div>
             </CardContent>
+            {(missingCount > 0 || consolidationQuery.data.products.some((product) =>
+              product.sources.some((source) => source.origin === "CONTRACT_FIXED"))) && (
+              <CardContent className="pt-0 space-y-3">
+                <div>
+                  <h3 className="font-semibold">Demanda contratual da data</h3>
+                  <p className="text-xs text-muted-foreground">
+                    Escopo previsto e pedidos contratuais já materializados para {selectedDate}.
+                    A prévia abaixo não altera o lote.
+                  </p>
+                </div>
+                <div className="overflow-x-auto rounded border">
+                  <Table>
+                    <TableHeader><TableRow>
+                      <TableHead>Empresa</TableHead><TableHead>Produto</TableHead>
+                      <TableHead className="text-right">Quantidade</TableHead><TableHead>Situação</TableHead>
+                    </TableRow></TableHeader>
+                    <TableBody>
+                      {consolidationQuery.data.products.flatMap((product) =>
+                        product.sources.filter((source) => source.origin === "CONTRACT_FIXED").map((source) => (
+                          <TableRow key={`contract-${source.itemId}`}>
+                            <TableCell>{source.companyName}</TableCell>
+                            <TableCell>{product.productName}{product.subCategoryName ? ` — ${product.subCategoryName}` : ""}</TableCell>
+                            <TableCell className="text-right">{fmt(source.quantity)} {product.unit}</TableCell>
+                            <TableCell>Pedido {source.orderCode}</TableCell>
+                          </TableRow>
+                        )))}
+                      {pending.missingContractOccurrences.map((item) => (
+                        <TableRow key={`missing-${item.companyId}-${item.contractScopeId}`}>
+                          <TableCell>{item.companyName}</TableCell>
+                          <TableCell>{item.productName ?? "Produto não identificado"}</TableCell>
+                          <TableCell className="text-right">{fmt(item.quantity)}</TableCell>
+                          <TableCell className="text-amber-700">
+                            {item.reason === "OCORRENCIA_CONTRATUAL_SEM_PEDIDO_MATERIALIZADO"
+                              ? "Aguardando preparação"
+                              : "Revisar vínculo contratual"}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+                {missingCount > 0 && !hasBatch && (
+                  <div className="flex flex-wrap items-center gap-2 text-sm">
+                    <Button variant="outline" disabled={prepareContractsMutation.isPending}
+                      onClick={() => prepareContractsMutation.mutate()}>
+                      {prepareContractsMutation.isPending ? "Preparando..." : "Preparar pedidos desta data"}
+                    </Button>
+                    <span className="text-muted-foreground">Após a preparação, a prévia será atualizada.</span>
+                  </div>
+                )}
+              </CardContent>
+            )}
             {consolidationQuery.data.products.length > 0 && (
               <CardContent className="pt-0">
                 <Table>
