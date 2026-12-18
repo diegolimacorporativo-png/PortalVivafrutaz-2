@@ -58,7 +58,7 @@ export interface ProductionSourceBreakdown {
 export interface MissingContractOccurrence {
   companyId: number;
   companyName: string;
-  contractId: number;
+  contractId: number | null;
   contractScopeId: number;
   productId: number;
   productName: string | null;

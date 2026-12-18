@@ -104,17 +104,23 @@ function contractualOccurrenceForItem(productionDate: string, executor: any = db
       .from(recurringOrderLogItems)
       .innerJoin(recurringOrderLogs, eq(recurringOrderLogs.id, recurringOrderLogItems.recurringOrderLogId))
       .innerJoin(contractScopes, eq(contractScopes.id, recurringOrderLogItems.contractScopeId))
-      .innerJoin(contratosClientes, eq(contratosClientes.id, recurringOrderLogs.contractId!))
+      .leftJoin(contratosClientes, eq(contratosClientes.id, recurringOrderLogs.contractId!))
+      .innerJoin(companies, eq(companies.id, recurringOrderLogs.companyId))
       .where(and(
         eq(recurringOrderLogs.orderId, orders.id),
         eq(recurringOrderLogs.deliveryDate, productionDate),
         eq(recurringOrderLogs.weekKey, weekKey),
         eq(recurringOrderLogs.companyId, orders.companyId),
-        eq(recurringOrderLogs.contractId, contratosClientes.id),
-        eq(contratosClientes.empresaId, orders.companyId),
-        eq(contratosClientes.status, "ativo"),
-        lte(contratosClientes.dataInicio, new Date(`${productionDate}T00:00:00Z`)),
-        or(isNull(contratosClientes.dataFim), gte(contratosClientes.dataFim, new Date(`${productionDate}T23:59:59Z`))),
+        or(
+          and(isNull(recurringOrderLogs.contractId), eq(companies.active, true),
+            eq(companies.clientType, "contratual"), eq(companies.contractModel, "fixo"),
+            or(isNull(companies.contractStartDate), lte(companies.contractStartDate, productionDate)),
+            or(isNull(companies.contractEndDate), gte(companies.contractEndDate, productionDate))),
+          and(eq(recurringOrderLogs.contractId, contratosClientes.id),
+            eq(contratosClientes.empresaId, orders.companyId), eq(contratosClientes.status, "ativo"),
+            lte(contratosClientes.dataInicio, new Date(`${productionDate}T00:00:00Z`)),
+            or(isNull(contratosClientes.dataFim), gte(contratosClientes.dataFim, new Date(`${productionDate}T23:59:59Z`)))),
+        ),
         eq(contractScopes.companyId, orders.companyId),
         eq(contractScopes.productId, orderItems.productId),
         eq(contractScopes.dayOfWeek, weekday),
@@ -260,7 +266,23 @@ export const productionRepository = {
         or(isNull(contractScopes.weekNumber), eq(contractScopes.weekNumber, calendar.isoWeek % 2 === 1 ? 1 : 2)),
       ));
 
+    const fixedCandidates = await executor.select({
+      scopeId: contractScopes.id, companyId: companies.id, companyName: companies.companyName,
+      contractId: companies.id, contractStart: companies.contractStartDate, contractEnd: companies.contractEndDate,
+      productId: contractScopes.productId, productName: products.name, quantity: contractScopes.quantity,
+    }).from(contractScopes)
+      .innerJoin(companies, eq(companies.id, contractScopes.companyId))
+      .leftJoin(products, eq(products.id, contractScopes.productId))
+      .where(and(eq(companies.active, true), eq(companies.clientType, "contratual"),
+        eq(companies.contractModel, "fixo"), eq(contractScopes.dayOfWeek, calendar.weekday),
+        or(isNull(contractScopes.weekNumber), eq(contractScopes.weekNumber, calendar.isoWeek % 2 === 1 ? 1 : 2))));
+    const fixedIds = new Set(fixedCandidates.map((row: any) => row.companyId));
+    candidates.splice(0, candidates.length, ...candidates.filter((row: any) => !fixedIds.has(row.companyId)),
+      ...fixedCandidates.map((row: any) => ({ ...row, contractId: null, fixedCompany: true })));
+
     const validCandidates = candidates.filter((row: any) => {
+      if (row.fixedCompany) return (!row.contractStart || String(row.contractStart).slice(0, 10) <= productionDate) &&
+        (!row.contractEnd || String(row.contractEnd).slice(0, 10) >= productionDate);
       const start = new Date(row.contractStart);
       const end = row.contractEnd ? new Date(row.contractEnd) : null;
       const deliveryStart = new Date(`${productionDate}T00:00:00`);
@@ -272,7 +294,7 @@ export const productionRepository = {
     const companyContracts = new Map<number, Set<number>>();
     for (const row of validCandidates as any[]) {
       const ids = companyContracts.get(row.companyId) ?? new Set<number>();
-      ids.add(row.contractId);
+      if (row.contractId != null) ids.add(row.contractId);
       companyContracts.set(row.companyId, ids);
     }
 
@@ -307,11 +329,14 @@ export const productionRepository = {
       const companyLogs = matchingLogs.filter((log: any) => log.companyId === scope.companyId);
       let reason: string | null = null;
       let contractId = scope.contractId;
-      if (contracts.size !== 1) {
+      if (!scope.fixedCompany && contracts.size !== 1) {
         reason = "CONTRATOS_VIGENTES_AMBIGUOS";
       } else {
-        contractId = [...contracts][0];
-        const log = companyLogs.find((candidate: any) => candidate.contractId === contractId && candidate.orderId != null);
+        contractId = scope.fixedCompany ? null : [...contracts][0];
+        // Preserve already-linked legacy occurrences when a fixed company also
+        // has an explicit active contract. The item mapping is checked below.
+        const log = companyLogs.find((candidate: any) => candidate.contractId === contractId && candidate.orderId != null)
+          ?? (scope.fixedCompany ? companyLogs.find((candidate: any) => candidate.contractId != null && candidate.orderId != null) : undefined);
         if (!log) {
           reason = "OCORRENCIA_CONTRATUAL_SEM_PEDIDO_MATERIALIZADO";
         } else {

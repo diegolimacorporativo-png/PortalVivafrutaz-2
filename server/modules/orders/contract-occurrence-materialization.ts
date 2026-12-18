@@ -10,7 +10,7 @@ export async function persistContractOccurrence(
     weekKey: string;
     dayOfWeek: string;
     deliveryDate: string;
-    contractId: number;
+    contractId: number | null;
     orderId: number;
     scopes: ContractOccurrenceScope[];
     totalValue: string;

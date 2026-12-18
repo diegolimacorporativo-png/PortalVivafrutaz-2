@@ -17,13 +17,14 @@
  */
 
 import cron from "node-cron";
-import { addContractDays, brazilContractToday, contractCalendar, contractDeliveryDate } from "./contract-calendar";
+import { addContractDays, brazilContractToday, contractCalendar, contractDeliveryDate, fixedContractApplies } from "./contract-calendar";
 import { db } from "../database/db";
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { runWithTenant } from "../core/tenant/context";
 import { isUniqueOccurrenceConflict, persistContractOccurrence } from "../modules/orders/contract-occurrence-materialization";
 import {
   contratosClientes,
+  companies,
   contractScopes,
   recurringOrderLogs,
 } from "@shared/schema";
@@ -69,14 +70,15 @@ export async function runRecurringOrdersCron(options: { companyId?: number; date
   const contratosVigentes = contratos.filter((c) =>
     !c.dataFim || new Date(c.dataFim) >= new Date(`${calendar.mondayKey}T00:00:00Z`));
 
-  if (contratosVigentes.length === 0) {
-    console.log("[RECURRING_ORDERS] Nenhum contrato ativo encontrado.", { runId });
-    return { created: 0, skipped: 0, errors: 0, orders: [], weekLabel: weekRef };
-  }
-
-  const companyIds = [...new Set(contratosVigentes
-    .filter((contract) => options.companyId == null || contract.empresaId === options.companyId)
-    .map((c) => c.empresaId))];
+  const fixedCompanies = await db.select().from(companies).where(and(
+    eq(companies.active, true), eq(companies.clientType, "contratual"), eq(companies.contractModel, "fixo"),
+  ));
+  const fixedById = new Map(fixedCompanies.filter((c) =>
+    (!c.contractStartDate || c.contractStartDate <= addContractDays(calendar.mondayKey, 6)) &&
+    (!c.contractEndDate || c.contractEndDate >= calendar.mondayKey)
+  ).map((c) => [c.id, c]));
+  const companyIds = [...new Set([...contratosVigentes.map((c) => c.empresaId), ...fixedById.keys()]
+    .filter((id) => options.companyId == null || id === options.companyId))];
   if (companyIds.length === 0) return { created: 0, skipped: 0, errors: 0, orders: [], weekLabel: weekRef };
   console.log("[RECURRING_ORDERS] Empresas a processar:", { count: companyIds.length, runId });
 
@@ -149,12 +151,15 @@ export async function runRecurringOrdersCron(options: { companyId?: number; date
     // contract_scopes is company-scoped in the current schema, not contract-
     // scoped. Never guess which contract owns a scope when multiple contracts
     // overlap; leave the occurrence unmaterialized for human resolution.
-    if (companyContracts.length !== 1) {
+    const fixedCompany = fixedById.get(companyId);
+    const fixedValid = fixedCompany && fixedContractApplies(fixedCompany, deliveryKey);
+    if (fixedCompany && !fixedValid) { skipped++; continue; }
+    if (!fixedValid && companyContracts.length !== 1) {
       errors++;
       console.error("[RECURRING_ORDER_OCCURRENCE_PENDING] Origem contratual ambígua; ocorrência não materializada", { companyId, dayOfWeek, deliveryKey, contractCount: companyContracts.length });
       continue;
     }
-    const sourceContract = companyContracts[0];
+    const sourceContract = fixedValid ? null : companyContracts[0];
 
     try {
       // Calcula total e monta itens
@@ -178,11 +183,18 @@ export async function runRecurringOrdersCron(options: { companyId?: number; date
         principal: { kind: "admin", empresaId: companyId, userId: 0, role: "SERVICE" },
         empresaId: companyId,
       }, async () => db.transaction(async (tx) => {
+        if (fixedValid) {
+          const [lockedCompany] = await tx.select().from(companies).where(eq(companies.id, companyId)).for("share");
+          if (!lockedCompany || !fixedContractApplies(lockedCompany, deliveryKey)) {
+            throw new Error("Cadastro contratual deixou de ser válido para a data.");
+          }
+        } else {
         const [lockedContract] = await tx.select().from(contratosClientes)
-          .where(and(eq(contratosClientes.id, sourceContract.id), eq(contratosClientes.empresaId, companyId), eq(contratosClientes.status, "ativo")))
+          .where(and(eq(contratosClientes.id, sourceContract!.id), eq(contratosClientes.empresaId, companyId), eq(contratosClientes.status, "ativo")))
           .for("share");
         if (!lockedContract || new Date(lockedContract.dataInicio) > new Date(`${deliveryKey}T23:59:59`) || (lockedContract.dataFim && new Date(lockedContract.dataFim) < new Date(`${deliveryKey}T00:00:00`))) {
           throw new Error("Contrato deixou de ser válido para a data da ocorrência.");
+        }
         }
         const currentScopes = await tx.select().from(contractScopes)
           .where(and(eq(contractScopes.companyId, companyId), eq(contractScopes.dayOfWeek, dayOfWeek)))
@@ -203,14 +215,14 @@ export async function runRecurringOrdersCron(options: { companyId?: number; date
           deliveryDate,
           orderDate: now,
           totalValue: totalValue.toFixed(2),
-          orderNote: `Programação contratual ${sourceContract.id} — ${dayOfWeek} — ${weekRef}`,
+          orderNote: `Programação contratual ${sourceContract?.id ?? companyId} — ${dayOfWeek} — ${weekRef}`,
           },
           items,
           { source: "recurring-cron", tx },
         );
         const occurrence = await persistContractOccurrence(tx, {
           companyId, weekKey, dayOfWeek, orderId: created.id,
-          contractId: sourceContract.id, deliveryDate: deliveryKey,
+          contractId: sourceContract?.id ?? null, deliveryDate: deliveryKey,
           scopes: applicableScopes, totalValue: totalValue.toFixed(2),
         });
         return { order: created, occurrence };

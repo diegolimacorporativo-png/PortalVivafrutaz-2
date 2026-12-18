@@ -33,3 +33,13 @@ export function contractDeliveryDate(mondayKey: string, dayOfWeek: string): stri
   const index = ["Segunda-feira", "Terça-feira", "Quarta-feira", "Quinta-feira", "Sexta-feira", "Sábado", "Domingo"].indexOf(dayOfWeek);
   return index < 0 ? null : addContractDays(mondayKey, index);
 }
+
+export function fixedContractApplies(
+  company: { active: boolean; clientType: string | null; contractModel: string | null; contractStartDate: string | null; contractEndDate: string | null },
+  date: string,
+): boolean {
+  contractCalendar(date);
+  return company.active && company.clientType === "contratual" && company.contractModel === "fixo" &&
+    (!company.contractStartDate || company.contractStartDate <= date) &&
+    (!company.contractEndDate || company.contractEndDate >= date);
+}
