@@ -1923,7 +1923,7 @@ export default function AdminProduction() {
           <DialogFooter>
             <Button variant="outline" onClick={() => setManualMappingProblem(null)}>Cancelar</Button>
             <Button className="bg-orange-500 hover:bg-orange-600 text-white" onClick={saveManualExportMapping}
-              disabled={!mappingSourceKey || mappingJustification.trim().length < 5 || (!mappingExcluded && (manualMappingProblem?.kind === "in-natura" ? !mappingHeader : !mappingPackaging))}>
+              disabled={!mappingSourceKey || !mappingJustification.trim() || (!mappingExcluded && (manualMappingProblem?.kind === "in-natura" ? !mappingHeader : !mappingPackaging))}>
               Salvar e tentar exportar
             </Button>
           </DialogFooter>

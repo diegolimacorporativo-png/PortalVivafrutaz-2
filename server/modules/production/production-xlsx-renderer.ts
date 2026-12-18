@@ -119,7 +119,7 @@ export function renderInNaturaWorkbook(template: Buffer, batch: ProductionExport
       continue;
     }
     const manualMatches = source.manualExportHeader
-      ? candidates.filter((candidate) => candidate.header.trim() === source.manualExportHeader?.trim())
+      ? candidates.filter((candidate) => normalize(candidate.header) === normalize(source.manualExportHeader!))
       : [];
     const columnMatch = source.manualExportColumn
       ? candidates.find((candidate) => candidate.column === source.manualExportColumn) : undefined;

@@ -9,7 +9,7 @@ import {
 } from "../../server/modules/production/production-xlsx-mapping";
 import { renderInNaturaWorkbook } from "../../server/modules/production/production-xlsx-renderer";
 import { renderProcessedWorkbook } from "../../server/modules/production/production-processed-xlsx-renderer";
-import { productionExportQuerySchema } from "../../server/modules/production/production.validation";
+import { manualExportMappingBodySchema, productionExportQuerySchema } from "../../server/modules/production/production.validation";
 import { readXlsxEntries } from "../../server/modules/production/xlsx-ooxml";
 
 test("resolves only exact normalized official product headers", () => {
@@ -177,6 +177,27 @@ test("manual column overrides and exclusions affect only the exported snapshot",
   const book = XLSX.read(output, { type: "buffer" });
   const sheet = book.Sheets[book.SheetNames[0]];
   assert.equal(sheet.AE12.v, 2);
+});
+
+test("accepts a short manual justification and resolves a legacy typed fruit header", () => {
+  const parsed = manualExportMappingBodySchema.safeParse({
+    batchItemId: 1, sourceKey: "item:1501", destination: "IN_NATURA",
+    excelHeader: "pessego", justification: "pes",
+  });
+  assert.equal(parsed.success, true);
+  assert.equal(manualExportMappingBodySchema.safeParse({
+    batchItemId: 1, sourceKey: "item:1501", destination: "IN_NATURA",
+    excelHeader: "pessego", justification: "   ",
+  }).success, false);
+  const template = readFileSync("server/modules/production/templates/in-natura-template.xlsx");
+  const output = renderInNaturaWorkbook(template, {
+    id: 88, productionDate: "2026-11-10",
+    items: [{ productId: 395, productName: "Pêssego Nacional (início safra)", unit: "UN",
+      productionClassification: "IN_NATURA", totalQuantity: 2,
+      orderBreakdown: [{ itemId: 1501, companyId: 32, companyName: "Empresa teste", quantity: 2, manualExportHeader: "pessego" }] }],
+  });
+  const book = XLSX.read(output, { type: "buffer" });
+  assert.equal(book.Sheets[book.SheetNames[0]].AE12.v, 2);
 });
 
 test("exports by company when the source order has no delivery address", () => {
