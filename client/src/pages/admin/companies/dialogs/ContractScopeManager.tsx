@@ -81,11 +81,14 @@ export function ContractScopeManager({
     } finally { setGenerating(false); }
   };
 
-  const { data: scopes, isLoading } = useQuery<any[]>({
+  const { data: scopes, isLoading, isError, refetch } = useQuery<any[]>({
     queryKey: ["/api/companies", company?.id, "contract-scopes"],
     queryFn: async () => {
       if (!company?.id) return [];
-      const res = await fetchWithAuth(`/api/companies/${company.id}/contract-scopes`);
+      const res = await fetchWithAuth(`/api/companies/${company.id}/contract-scopes`, {
+        headers: { "X-Empresa-Id": String(company.id) },
+      });
+      if (!res.ok) throw new Error("Não foi possível carregar o escopo contratual.");
       return normalizeList(await res.json());
     },
     enabled: !!company?.id,
@@ -135,12 +138,21 @@ export function ContractScopeManager({
       }
       const res = await fetchWithAuth(`/api/companies/${company.id}/contract-scopes`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "X-Empresa-Id": String(company.id) },
         body: JSON.stringify(body),
       });
-      if (!res.ok) throw new Error("Erro ao adicionar item");
-      queryClient.invalidateQueries({ queryKey: ["/api/companies", company.id, "contract-scopes"] });
+      const response = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(response?.error?.message || response?.message || "Erro ao adicionar item");
+      const item = normalizeOne<any>(response);
+      if (!item?.id) throw new Error("O servidor não confirmou o item adicionado.");
+      const queryKey = ["/api/companies", company.id, "contract-scopes"];
+      queryClient.setQueryData<any[]>(queryKey, (previous = []) =>
+        [...previous.filter(scope => scope.id !== item.id), item]);
+      await queryClient.invalidateQueries({ queryKey });
       setNewItem(p => ({ ...p, productId: "", quantity: "1", unitPrice: "", averageCost: "" }));
+      toast({ title: "Item adicionado ao escopo", description: "Resumo financeiro atualizado." });
+    } catch (e: any) {
+      toast({ title: "Erro ao adicionar item", description: e.message, variant: "destructive" });
     } finally { setSaving(false); }
   };
 
@@ -171,7 +183,7 @@ export function ContractScopeManager({
       };
       const res = await fetchWithAuth(
         `/api/companies/${company.id}/contract-scopes/${id}`,
-        { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
+        { method: "PUT", headers: { "Content-Type": "application/json", "X-Empresa-Id": String(company.id) }, body: JSON.stringify(body) }
       );
       if (!res.ok) throw new Error("Erro ao salvar item");
       await queryClient.invalidateQueries({
@@ -438,7 +450,12 @@ export function ContractScopeManager({
       </div>
 
       {/* Scope table */}
-      {isLoading ? (
+      {isError ? (
+        <div role="alert" className="py-4 text-sm text-destructive text-center">
+          Não foi possível carregar o escopo contratual. {" "}
+          <button type="button" className="underline" onClick={() => void refetch()}>Tentar novamente</button>
+        </div>
+      ) : isLoading ? (
         <p className="text-sm text-muted-foreground py-4 text-center">Carregando escopo...</p>
       ) : visibleScopes.length === 0 ? (
         <div className="py-10 text-center text-muted-foreground border border-dashed border-border rounded-xl">

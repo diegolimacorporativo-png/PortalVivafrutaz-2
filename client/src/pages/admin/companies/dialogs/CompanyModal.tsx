@@ -1,5 +1,6 @@
 import { useState, useCallback, useEffect } from "react";
 import { useToast } from "@/hooks/use-toast";
+import { fetchWithAuth } from "@/lib/fetchWithAuth";
 import {
   useCreateCompany, useUpdateCompany, usePriceGroups,
 } from "@/hooks/use-admin";
@@ -187,9 +188,9 @@ export function CompanyModal({ isOpen, editingCompany, onClose, onSuccess }: Com
     // Delete pending scope items
     for (const id of pendingDeletes) {
       try {
-        const res = await fetch(`/api/companies/${editingCompany!.id}/contract-scopes/${id}`, {
+        const res = await fetchWithAuth(`/api/companies/${editingCompany!.id}/contract-scopes/${id}`, {
           method: "DELETE",
-          credentials: "include",
+          headers: { "X-Empresa-Id": String(editingCompany!.id) },
         });
         if (!res.ok) console.warn(`Failed to delete scope item ${id}`);
       } catch (e) { console.error(e); }

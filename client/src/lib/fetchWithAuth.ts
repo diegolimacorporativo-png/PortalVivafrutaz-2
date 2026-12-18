@@ -64,12 +64,13 @@ export async function fetchWithAuth(
     ...options,
     credentials: "include",
     headers: {
-      ...(options.headers ?? {}),
       "X-Device-Id": safeDeviceId,
       ...(url.startsWith("/api/") && !url.startsWith("/api/auth/") && !isUserManagementRequest &&
         localStorage.getItem("staff_tenant_owner") && localStorage.getItem("staff_tenant_id")
         ? { "X-Empresa-Id": localStorage.getItem("staff_tenant_id")! }
         : {}),
+      // An explicitly targeted resource takes precedence over the staff selector.
+      ...(options.headers ?? {}),
     },
   });
 

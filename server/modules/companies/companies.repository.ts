@@ -176,9 +176,9 @@ export class CompaniesRepository implements ICompaniesRepository {
     return db
       .select()
       .from(contractScopes)
-      .where(
-        and(eq(contractScopes.companyId, companyId), tenantWhere(contractScopes)),
-      ) as unknown as Promise<ContractScope[]>;
+      // assertCompanyAccess already validates the requested company, including
+      // global MASTER/DIRECTOR sessions. A global session has no tenant ID.
+      .where(eq(contractScopes.companyId, companyId)) as unknown as Promise<ContractScope[]>;
   }
 
   async createScope(scope: InsertContractScope): Promise<ContractScope> {
@@ -200,7 +200,7 @@ export class CompaniesRepository implements ICompaniesRepository {
     const rows = await db
       .update(contractScopes)
       .set(data as any)
-      .where(eq(contractScopes.id, scopeId))
+      .where(and(eq(contractScopes.id, scopeId), eq(contractScopes.companyId, companyId)))
       .returning();
     return expectOne(rows, "CompaniesRepository.updateScope") as unknown as ContractScope;
   }
