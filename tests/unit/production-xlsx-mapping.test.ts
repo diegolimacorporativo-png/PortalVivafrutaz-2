@@ -164,6 +164,21 @@ test("aggregates approved Pêssego catalog names into the same company/template 
   assert.equal(sheet.B12.v, "Empresa pêssego");
 });
 
+test("manual column overrides and exclusions affect only the exported snapshot", () => {
+  const template = readFileSync("server/modules/production/templates/in-natura-template.xlsx");
+  const output = renderInNaturaWorkbook(template, {
+    id: 87, productionDate: "2026-11-10",
+    items: [{ productId: 1, productName: "Produto sem correspondência", unit: "UN",
+      productionClassification: "IN_NATURA", totalQuantity: 5, orderBreakdown: [
+        { itemId: 1501, companyId: 32, companyName: "Empresa teste", quantity: 2, manualExportColumn: 31 },
+        { itemId: 1502, companyId: 32, companyName: "Empresa teste", quantity: 3, excludedFromExport: true },
+      ] }],
+  });
+  const book = XLSX.read(output, { type: "buffer" });
+  const sheet = book.Sheets[book.SheetNames[0]];
+  assert.equal(sheet.AE12.v, 2);
+});
+
 test("exports by company when the source order has no delivery address", () => {
   const template = readFileSync("server/modules/production/templates/in-natura-template.xlsx");
   const output = renderInNaturaWorkbook(template, {

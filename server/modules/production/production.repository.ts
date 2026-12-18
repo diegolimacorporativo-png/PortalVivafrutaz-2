@@ -47,6 +47,8 @@ export interface OrderBreakdownEntry {
   recordedAt?: string;
   justification?: string;
   manualExportHeader?: string;
+  manualExportColumn?: number;
+  excludedFromExport?: boolean;
   manualPackaging?: "BIO_100G" | "P07_PLASTIC_100G" | "POT_200G" | "PET" | "KG";
   manualMappingAudit?: { userId: number; at: string; justification: string };
   routeId?: number | null;
@@ -529,6 +531,8 @@ export const productionRepository = {
     sourceKey: string;
     destination: "IN_NATURA" | "PROCESSADOS";
     excelHeader?: string;
+    excelColumn?: number;
+    excluded?: boolean;
     packaging?: "BIO_100G" | "P07_PLASTIC_100G" | "POT_200G" | "PET" | "KG";
     justification: string;
     userId: number;
@@ -556,7 +560,10 @@ export const productionRepository = {
       const next = [...breakdown];
       next[index] = {
         ...next[index],
-        ...(input.destination === "IN_NATURA" ? { manualExportHeader: input.excelHeader?.trim(), manualPackaging: undefined } : { manualPackaging: input.packaging, manualExportHeader: undefined }),
+        excludedFromExport: input.excluded === true,
+        ...(input.excluded ? {} : input.destination === "IN_NATURA"
+          ? { manualExportHeader: input.excelHeader?.trim(), manualExportColumn: input.excelColumn, manualPackaging: undefined }
+          : { manualPackaging: input.packaging, manualExportHeader: undefined, manualExportColumn: undefined }),
         manualMappingAudit: { userId: input.userId, at: new Date().toISOString(), justification: input.justification.trim() },
       };
       const [updated] = await tx.update(productionBatchItems).set({ orderBreakdown: next }).where(eq(productionBatchItems.id, input.batchItemId)).returning();

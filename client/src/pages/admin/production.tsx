@@ -90,6 +90,9 @@ interface OrderBreakdown {
   origin?: "FREE" | "CONTRACT_FIXED" | "SPECIAL" | "MANUAL";
   sourceType?: "ORDER" | "MANUAL_PRODUCTION";
   manualReference?: string | null;
+  requestId?: string;
+  excludedFromExport?: boolean;
+  manualExportColumn?: number;
   justification?: string;
   recordedByUserId?: number;
   recordedAt?: string;
@@ -501,8 +504,32 @@ export default function AdminProduction() {
   } | null>(null);
   const [mappingSourceKey, setMappingSourceKey] = useState("");
   const [mappingHeader, setMappingHeader] = useState("");
+  const [mappingExcluded, setMappingExcluded] = useState(false);
   const [mappingPackaging, setMappingPackaging] = useState("");
   const [mappingJustification, setMappingJustification] = useState("");
+  const openBatchColumnEditor = (kind: "in-natura" | "processed") => {
+    if (!activeBatch) return;
+    const classification = kind === "in-natura" ? "IN_NATURA" : "PROCESSADOS";
+    const entries = (activeBatch.items ?? []).filter((item) => item.productionClassification === classification)
+      .flatMap((item) => item.orderBreakdown.flatMap((source) => {
+        const sourceKey = source.itemId != null ? `item:${source.itemId}` : source.requestId ? `manual:${source.requestId}` : null;
+        return sourceKey ? [{ batchItemId: item.id, sourceKey, sourceType: source.sourceType,
+          orderId: source.orderId, companyName: source.companyName, productName: item.productName,
+          reason: source.excludedFromExport ? "Fora da exportação" : "Item do lote" }] : [];
+      }));
+    setMappingSourceKey(""); setMappingHeader(""); setMappingPackaging("");
+    setMappingJustification(""); setMappingExcluded(false);
+    setManualMappingProblem({ kind, unresolved: entries });
+  };
+  const exportColumns = useQuery({
+    queryKey: ["/api/production/export-columns/in-natura"],
+    queryFn: async () => {
+      const response = await fetchWithAuth("/api/production/export-columns/in-natura");
+      if (!response.ok) throw new Error("Não foi possível carregar as colunas oficiais.");
+      return (await response.json()).data as Array<{ column: number; header: string; letter: string }>;
+    },
+    enabled: manualMappingProblem?.kind === "in-natura",
+  });
 
   // ── Queries ──────────────────────────────────────────────────
 
@@ -874,7 +901,8 @@ export default function AdminProduction() {
       batchItemId,
       sourceKey,
       destination: manualMappingProblem.kind === "in-natura" ? "IN_NATURA" : "PROCESSADOS",
-      ...(manualMappingProblem.kind === "in-natura" ? { excelHeader: mappingHeader.trim() } : { packaging: mappingPackaging }),
+      excluded: mappingExcluded,
+      ...(manualMappingProblem.kind === "in-natura" ? { excelColumn: Number(mappingHeader) || undefined } : { packaging: mappingPackaging }),
       justification: mappingJustification.trim(),
     };
     const response = await fetchWithAuth(`/api/production/batches/${activeBatch.id}/manual-export-mapping`, {
@@ -886,7 +914,7 @@ export default function AdminProduction() {
       return;
     }
     const { kind, shift } = manualMappingProblem;
-    setManualMappingProblem(null); setMappingSourceKey(""); setMappingHeader(""); setMappingPackaging(""); setMappingJustification("");
+    setManualMappingProblem(null); setMappingSourceKey(""); setMappingHeader(""); setMappingPackaging(""); setMappingJustification(""); setMappingExcluded(false);
     await queryClient.invalidateQueries({ queryKey: ["/api/production/batches", activeBatchId] });
     const exported = await downloadOfficialWorkbook(kind, shift);
     if (exported && kind === "processed") setProcessedExportOpen(false);
@@ -1304,6 +1332,10 @@ export default function AdminProduction() {
                 : "—"}
             </CardDescription>
             <div className="flex flex-wrap gap-2 pt-2">
+              <Button variant="outline" disabled={activeBatch.status === "FINALIZADO" || !hasInNaturaItems}
+                onClick={() => openBatchColumnEditor("in-natura")}>Editar colunas — In Natura</Button>
+              <Button variant="outline" disabled={activeBatch.status === "FINALIZADO" || !hasProcessedItems}
+                onClick={() => openBatchColumnEditor("processed")}>Editar colunas — Processados</Button>
               <Button variant="outline" onClick={() => setManualEntryOpen(true)} disabled={activeBatch.status === "FINALIZADO"}>
                 <Plus className="mr-2 h-4 w-4" /> Registrar demanda manual
               </Button>
@@ -1846,9 +1878,9 @@ export default function AdminProduction() {
       <Dialog open={manualMappingProblem !== null} onOpenChange={(open) => { if (!open) setManualMappingProblem(null); }}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Corrigir mapeamento da exportação</DialogTitle>
+            <DialogTitle>Editar coluna da planilha</DialogTitle>
             <DialogDescription>
-              Digite o cabeçalho exatamente como aparece no modelo oficial ou selecione a embalagem. A correção fica registrada somente no snapshot deste lote, com responsável e justificativa.
+              Escolha a coluna oficial de destino ou mantenha o item fora da exportação. O pedido original permanece intacto.
             </DialogDescription>
           </DialogHeader>
           {manualMappingProblem && <div className="space-y-3 py-2">
@@ -1861,9 +1893,17 @@ export default function AdminProduction() {
               <SelectTrigger><SelectValue placeholder="Selecione a pendência" /></SelectTrigger>
               <SelectContent>{manualMappingProblem.unresolved.filter((entry) => entry.batchItemId && entry.sourceKey).map((entry, index) => <SelectItem key={`${entry.batchItemId}:${entry.sourceKey}:${index}`} value={`${entry.batchItemId}|${entry.sourceKey}`}>{entry.companyName} · {entry.sourceType === "MANUAL_PRODUCTION" ? "Registro manual" : `Pedido ${entry.orderId ?? "—"}`} · {entry.productName}</SelectItem>)}</SelectContent>
             </Select>
-            {manualMappingProblem.kind === "in-natura" ? <>
-              <label className="block text-sm font-medium">Cabeçalho exato da coluna In Natura</label>
-              <Input value={mappingHeader} onChange={(event) => setMappingHeader(event.target.value)} placeholder="Digite exatamente como aparece na planilha" maxLength={120} />
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={mappingExcluded} onChange={(event) => setMappingExcluded(event.target.checked)} />
+              Manter fora da exportação
+            </label>
+            {!mappingExcluded && (manualMappingProblem.kind === "in-natura" ? <>
+              <label className="block text-sm font-medium">Coluna de destino In Natura</label>
+              <Select value={mappingHeader} onValueChange={setMappingHeader}>
+                <SelectTrigger><SelectValue placeholder={exportColumns.isLoading ? "Carregando colunas..." : "Selecione a coluna oficial"} /></SelectTrigger>
+                <SelectContent>{(exportColumns.data ?? []).map((column) =>
+                  <SelectItem key={column.column} value={String(column.column)}>{column.letter} · {column.header}</SelectItem>)}</SelectContent>
+              </Select>
             </> : <>
               <label className="block text-sm font-medium">Bloco de embalagem Processados</label>
               <Select value={mappingPackaging} onValueChange={setMappingPackaging}>
@@ -1876,14 +1916,14 @@ export default function AdminProduction() {
                   <SelectItem value="KG">Quilograma (KG)</SelectItem>
                 </SelectContent>
               </Select>
-            </>}
+            </>)}
             <label className="block text-sm font-medium">Justificativa (obrigatória)</label>
             <Input value={mappingJustification} onChange={(event) => setMappingJustification(event.target.value)} placeholder="Informe como confirmou o mapeamento" maxLength={500} />
           </div>}
           <DialogFooter>
             <Button variant="outline" onClick={() => setManualMappingProblem(null)}>Cancelar</Button>
             <Button className="bg-orange-500 hover:bg-orange-600 text-white" onClick={saveManualExportMapping}
-              disabled={!mappingSourceKey || !mappingJustification.trim() || (manualMappingProblem?.kind === "in-natura" ? !mappingHeader.trim() : !mappingPackaging)}>
+              disabled={!mappingSourceKey || mappingJustification.trim().length < 5 || (!mappingExcluded && (manualMappingProblem?.kind === "in-natura" ? !mappingHeader : !mappingPackaging))}>
               Salvar e tentar exportar
             </Button>
           </DialogFooter>

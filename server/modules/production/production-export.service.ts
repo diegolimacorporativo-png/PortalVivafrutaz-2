@@ -5,6 +5,7 @@ import { productionRepository } from "./production.repository";
 import type { ProductionExportBatch, ProductionExportItem } from "./production-xlsx-mapping";
 import { renderInNaturaWorkbook } from "./production-xlsx-renderer";
 import { renderProcessedWorkbook, type ProductionShift } from "./production-processed-xlsx-renderer";
+import * as XLSX from "xlsx";
 
 export type ProductionWorkbookKind = "in-natura" | "processed";
 
@@ -40,6 +41,16 @@ function asBatch(value: Awaited<ReturnType<typeof productionRepository.getGlobal
 }
 
 export const productionExportService = {
+  async inNaturaColumns() {
+    const template = await readFile(resolve(TEMPLATE_DIRECTORY, "in-natura-template.xlsx"));
+    const book = XLSX.read(template, { type: "buffer" });
+    const sheet = book.Sheets[book.SheetNames[0]];
+    return Array.from({ length: 126 }, (_, index) => {
+      const cell = sheet[XLSX.utils.encode_cell({ r: 7, c: index })];
+      return typeof cell?.v === "string" && cell.v.trim()
+        ? { column: index + 1, header: cell.v.trim(), letter: XLSX.utils.encode_col(index) } : null;
+    }).filter((entry) => entry !== null);
+  },
   async exportBatch(batchId: number, kind: ProductionWorkbookKind, options: ProductionWorkbookExportOptions = {}): Promise<ProductionWorkbookDownload> {
     // Read only the immutable batch. Do not reconstruct exports from current orders/catalog.
     const batch = asBatch(await productionRepository.getGlobalBatchById(batchId));

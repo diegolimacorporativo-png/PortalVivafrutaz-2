@@ -42,11 +42,13 @@ export const manualExportMappingBodySchema = z.object({
   sourceKey: z.string().trim().min(1).max(100),
   destination: z.enum(["IN_NATURA", "PROCESSADOS"]),
   excelHeader: z.string().trim().min(1).max(120).optional(),
+  excelColumn: z.coerce.number().int().min(1).max(126).optional(),
+  excluded: z.boolean().optional(),
   packaging: z.enum(["BIO_100G", "P07_PLASTIC_100G", "POT_200G", "PET", "KG"]).optional(),
   justification: z.string().trim().min(5).max(500),
 }).superRefine((value, ctx) => {
-  if (value.destination === "IN_NATURA" && !value.excelHeader) ctx.addIssue({ code: "custom", path: ["excelHeader"], message: "Informe o cabeçalho exato do modelo In Natura" });
-  if (value.destination === "PROCESSADOS" && !value.packaging) ctx.addIssue({ code: "custom", path: ["packaging"], message: "Selecione o bloco de embalagem do modelo Processados" });
+  if (!value.excluded && value.destination === "IN_NATURA" && !value.excelHeader && !value.excelColumn) ctx.addIssue({ code: "custom", path: ["excelHeader"], message: "Selecione a coluna do modelo In Natura" });
+  if (!value.excluded && value.destination === "PROCESSADOS" && !value.packaging) ctx.addIssue({ code: "custom", path: ["packaging"], message: "Selecione o bloco de embalagem do modelo Processados" });
 });
 
 export const updateBatchStatusBodySchema = z.object({

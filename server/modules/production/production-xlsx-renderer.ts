@@ -92,6 +92,7 @@ export function renderInNaturaWorkbook(template: Buffer, batch: ProductionExport
     normalize(candidate.header).startsWith("produtos industrializados"),
   );
   for (const { item, source } of collectSources(batch, "IN_NATURA")) {
+    if (source.excludedFromExport) continue;
     const industrializedHeader = industrializedHeaders.length === 1 ? industrializedHeaders[0] : null;
     const mappedToIndustrializedHeader = Boolean(industrializedHeader && source.manualExportHeader?.trim() === industrializedHeader.header.trim());
     const isIndustrialized = isIndustrializedExportItem(item, source, mappedToIndustrializedHeader);
@@ -120,7 +121,11 @@ export function renderInNaturaWorkbook(template: Buffer, batch: ProductionExport
     const manualMatches = source.manualExportHeader
       ? candidates.filter((candidate) => candidate.header.trim() === source.manualExportHeader?.trim())
       : [];
-    const resolved = source.manualExportHeader
+    const columnMatch = source.manualExportColumn
+      ? candidates.find((candidate) => candidate.column === source.manualExportColumn) : undefined;
+    const resolved = source.manualExportColumn
+      ? (columnMatch ? { column: columnMatch.column, status: "matched" as const } : { status: "unmatched" as const })
+      : source.manualExportHeader
       ? (manualMatches.length === 1 ? { column: manualMatches[0].column, status: "matched" as const } : { status: manualMatches.length ? "ambiguous" as const : "unmatched" as const })
       : resolveInNaturaHeader(item.productName, source.subCategoryName, candidates, item.category);
     if (resolved.status !== "matched") {

@@ -22,6 +22,8 @@ export interface ProductionExportSource {
     cep: string | null;
   } | null;
   manualExportHeader?: string;
+  manualExportColumn?: number;
+  excludedFromExport?: boolean;
   manualPackaging?: ProcessedPackaging;
   /** Catalog flag captured in the immutable batch source snapshot. */
   isIndustrialized?: boolean;

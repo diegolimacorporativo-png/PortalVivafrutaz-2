@@ -31,6 +31,8 @@ productionRouter.use(
   requireTabPermission("production"),
 );
 
+productionRouter.get("/export-columns/in-natura", asyncHandler(productionController.inNaturaColumns));
+
 // ─── Batch routes ──────────────────────────────────────────────
 
 productionRouter.get(

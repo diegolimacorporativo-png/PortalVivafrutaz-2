@@ -121,6 +121,7 @@ function collectDemand(batch: ProductionExportBatch): Map<ProcessedPackaging, Co
       continue;
     }
     for (const source of item.orderBreakdown) {
+      if (source.excludedFromExport) continue;
       const packaging = source.manualPackaging ?? classifyProcessedPackaging(source.subCategoryName, item.category, item.productName);
       if (!packaging) {
         unsupported.push({ batchItemId: item.batchItemId, itemId: source.itemId, sourceKey: source.itemId != null ? `item:${source.itemId}` : source.requestId ? `manual:${source.requestId}` : null, sourceType: source.sourceType, orderId: source.orderId, companyId: source.companyId, companyName: source.companyName, productId: item.productId, productName: item.productName, subCategoryName: source.subCategoryName, reason: "EMBALAGEM_OU_BLOCO_NAO_IDENTIFICADO" });

@@ -13,6 +13,9 @@ import { storage } from "../../services/storage";
 import { UnauthorizedError } from "../../shared/errors/AppError";
 
 export const productionController = {
+  async inNaturaColumns(_req: Request, res: Response) {
+    res.json({ success: true, data: await productionExportService.inNaturaColumns() });
+  },
   async prepareContractDemand(req: Request, res: Response) {
     const result = await productionService.prepareContractDemand(String(req.body.date));
     res.json({ success: true, data: result });
