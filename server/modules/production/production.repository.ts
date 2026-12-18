@@ -27,6 +27,7 @@ import { isProductionOrderEligible } from "./production-eligibility";
 import type { ProductionConsolidationSource, MissingContractOccurrence } from "./production-consolidation";
 import { assertProductionGlobalAccess } from "./production-authorization";
 import { isManualCatalogSelectionCompatible } from "./manual-catalog-scope.policy";
+import { contractCalendar } from "../../jobs/contract-calendar";
 
 // ─── Types ─────────────────────────────────────────────────────
 
@@ -93,23 +94,11 @@ export interface RawOrderItemRow {
 }
 
 function productionCalendar(dateValue: string) {
-  const date = new Date(`${dateValue}T12:00:00Z`);
-  const weekday = ["Domingo", "Segunda-feira", "Terça-feira", "Quarta-feira", "Quinta-feira", "Sexta-feira", "Sábado"][date.getUTCDay()];
-  const thursday = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
-  thursday.setUTCDate(thursday.getUTCDate() + 4 - (thursday.getUTCDay() || 7));
-  const yearStart = new Date(Date.UTC(thursday.getUTCFullYear(), 0, 1));
-  const isoWeek = Math.ceil((((thursday.getTime() - yearStart.getTime()) / 86400000) + 1) / 7);
-  return { weekday, isoWeek, weekKey: `${thursday.getUTCFullYear()}-W${String(isoWeek).padStart(2, "0")}` };
+  return contractCalendar(dateValue);
 }
 
 function contractualOccurrenceForItem(productionDate: string, executor: any = db) {
-  const date = new Date(`${productionDate}T12:00:00Z`);
-  const weekday = ["Domingo", "Segunda-feira", "Terça-feira", "Quarta-feira", "Quinta-feira", "Sexta-feira", "Sábado"][date.getUTCDay()];
-  const thursday = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
-  thursday.setUTCDate(thursday.getUTCDate() + 4 - (thursday.getUTCDay() || 7));
-  const yearStart = new Date(Date.UTC(thursday.getUTCFullYear(), 0, 1));
-  const isoWeek = Math.ceil((((thursday.getTime() - yearStart.getTime()) / 86400000) + 1) / 7);
-  const weekKey = `${thursday.getUTCFullYear()}-W${String(isoWeek).padStart(2, "0")}`;
+  const { weekday, isoWeek, weekKey } = contractCalendar(productionDate);
   return exists(
     executor.select({ id: recurringOrderLogItems.id })
       .from(recurringOrderLogItems)

@@ -615,6 +615,31 @@ export default function AdminProduction() {
 
   // ── Mutations ─────────────────────────────────────────────────
 
+  const prepareContractsMutation = useMutation({
+    mutationFn: async () => {
+      const res = await fetchWithAuth("/api/production/contract-demand/prepare", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ date: selectedDate }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(productionErrorMessage(json, "Não foi possível preparar a demanda contratual."));
+      return json.data as { created: number; skipped: number; errors: number };
+    },
+    onSuccess: async (result) => {
+      await queryClient.invalidateQueries({ queryKey: ["/api/production/consolidated", selectedDate] });
+      await queryClient.invalidateQueries({ queryKey: ["/api/orders"] });
+      toast({
+        title: `${result.created} pedido(s) contratual(is) preparado(s)`,
+        description: result.errors
+          ? `${result.errors} ocorrência(s) pendente(s). Confira contratos e escopos.`
+          : "A demanda da data foi atualizada. Pedidos existentes foram preservados.",
+        variant: result.errors ? "destructive" : "default",
+      });
+    },
+    onError: (err: Error) => toast({ title: "Preparação contratual não concluída", description: err.message, variant: "destructive" }),
+  });
+
   const generateMutation = useMutation({
     mutationFn: async () => {
       const preview = consolidationQuery.data;
@@ -910,6 +935,13 @@ export default function AdminProduction() {
             }}
           >
             <RefreshCw className="w-4 h-4" />
+          </Button>
+          <Button
+            variant="outline"
+            disabled={hasBatch || prepareContractsMutation.isPending || batchesQuery.isPending || batchesQuery.isError}
+            onClick={() => prepareContractsMutation.mutate()}
+          >
+            {prepareContractsMutation.isPending ? "Preparando..." : "Preparar contratos da data"}
           </Button>
           <Button
             onClick={() => setGenerateOpen(true)}

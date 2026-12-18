@@ -13,6 +13,10 @@ import { storage } from "../../services/storage";
 import { UnauthorizedError } from "../../shared/errors/AppError";
 
 export const productionController = {
+  async prepareContractDemand(req: Request, res: Response) {
+    const result = await productionService.prepareContractDemand(String(req.body.date));
+    res.json({ success: true, data: result });
+  },
   /** GET /api/production/batches */
   async list(req: Request, res: Response) {
     const empresaId = (req as any).empresaId as number | null;

@@ -17,6 +17,7 @@
  */
 
 import cron from "node-cron";
+import { addContractDays, brazilContractToday, contractCalendar, contractDeliveryDate } from "./contract-calendar";
 import { db } from "../database/db";
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { runWithTenant } from "../core/tenant/context";
@@ -29,64 +30,6 @@ import {
 // R1: pipeline oficial de criação de pedidos — substitui db.insert(orders) direto
 import { ordersService } from "../modules/orders/orders.service";
 
-// ─── Mapeamento dia PT-BR → offset a partir de segunda-feira ─────────────────
-const DAY_OFFSETS: Record<string, number> = {
-  "Segunda-feira": 0,
-  "Terça-feira": 1,
-  "Quarta-feira": 2,
-  "Quinta-feira": 3,
-  "Sexta-feira": 4,
-  "Sábado": 5,
-  "Domingo": 6,
-};
-
-const PT_MONTHS = [
-  "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
-  "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro",
-];
-
-/** Retorna a segunda-feira da semana corrente */
-function getMondayOfCurrentWeek(ref = new Date()): Date {
-  const d = new Date(ref);
-  const day = d.getDay(); // 0=dom, 1=seg...
-  const diffToMonday = day === 0 ? -6 : 1 - day;
-  d.setDate(d.getDate() + diffToMonday);
-  d.setHours(0, 0, 0, 0);
-  return d;
-}
-
-/** ISO week number (1-based) usado para calcular semana alternada */
-function getISOWeekNumber(d: Date): number {
-  const date = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
-  date.setUTCDate(date.getUTCDate() + 4 - (date.getUTCDay() || 7));
-  const yearStart = new Date(Date.UTC(date.getUTCFullYear(), 0, 1));
-  return Math.ceil(((date.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
-}
-
-/** Chave ISO da semana, ex: "2026-W30" */
-function isoWeekKey(monday: Date): string {
-  const week = getISOWeekNumber(monday);
-  return `${monday.getFullYear()}-W${String(week).padStart(2, "0")}`;
-}
-
-/** weekReference no formato legível, ex: "Janeiro 5–11/2026" */
-function buildWeekReference(monday: Date): string {
-  const sunday = new Date(monday);
-  sunday.setDate(monday.getDate() + 6);
-  const month = PT_MONTHS[monday.getMonth()];
-  return `${month} ${monday.getDate()}–${sunday.getDate()}/${sunday.getFullYear()}`;
-}
-
-/** Converte dia da semana PT-BR para data concreta dentro da semana */
-function dateForDay(monday: Date, dayOfWeek: string): Date | null {
-  const offset = DAY_OFFSETS[dayOfWeek];
-  if (offset === undefined) return null;
-  const d = new Date(monday);
-  d.setDate(monday.getDate() + offset);
-  d.setHours(8, 0, 0, 0); // Entrega às 08:00
-  return d;
-}
-
 /** Verifica se a semana ISO deve ser processada para weekNumber 1 ou 2 */
 function weekMatchesNumber(isoWeek: number, weekNumber: number | null): boolean {
   if (weekNumber === null || weekNumber === undefined) return true; // toda semana
@@ -96,7 +39,7 @@ function weekMatchesNumber(isoWeek: number, weekNumber: number | null): boolean 
 
 // ─── Core ─────────────────────────────────────────────────────────────────────
 
-export async function runRecurringOrdersCron(options: { companyId?: number } = {}): Promise<{
+export async function runRecurringOrdersCron(options: { companyId?: number; date?: string; wholeWeek?: boolean } = {}): Promise<{
   created: number;
   skipped: number;
   errors: number;
@@ -105,10 +48,10 @@ export async function runRecurringOrdersCron(options: { companyId?: number } = {
 }> {
   const runId = `recurring-${Date.now()}`;
   const now = new Date();
-  const monday = getMondayOfCurrentWeek(now);
-  const weekKey = isoWeekKey(monday);
-  const isoWeek = getISOWeekNumber(monday);
-  const weekRef = buildWeekReference(monday);
+  const calendar = contractCalendar(options.date ?? brazilContractToday(now));
+  const weekKey = calendar.weekKey;
+  const isoWeek = calendar.isoWeek;
+  const weekRef = `${calendar.mondayKey} a ${addContractDays(calendar.mondayKey, 6)}`;
 
   console.log("[RECURRING_ORDERS] Iniciando", { runId, weekKey, weekRef, ts: now.toISOString() });
 
@@ -123,10 +66,8 @@ export async function runRecurringOrdersCron(options: { companyId?: number } = {
     .from(contratosClientes)
     .where(eq(contratosClientes.status, "ativo"));
 
-  const contratosVigentes = contratos.filter((c) => {
-    if (!c.dataFim) return true; // sem data de fim = vigente indefinidamente
-    return new Date(c.dataFim) >= monday;
-  });
+  const contratosVigentes = contratos.filter((c) =>
+    !c.dataFim || new Date(c.dataFim) >= new Date(`${calendar.mondayKey}T00:00:00Z`));
 
   if (contratosVigentes.length === 0) {
     console.log("[RECURRING_ORDERS] Nenhum contrato ativo encontrado.", { runId });
@@ -183,6 +124,7 @@ export async function runRecurringOrdersCron(options: { companyId?: number } = {
   for (const [key, scopes] of byCompanyDay.entries()) {
     const [companyIdStr, dayOfWeek] = key.split(":");
     const companyId = parseInt(companyIdStr, 10);
+    if (options.date && !options.wholeWeek && dayOfWeek !== calendar.weekday) continue;
 
     // Idempotência — já gerado nesta semana?
     if (processedSet.has(key)) {
@@ -191,16 +133,16 @@ export async function runRecurringOrdersCron(options: { companyId?: number } = {
     }
 
     // Data de entrega para este dia
-    const deliveryDate = dateForDay(monday, dayOfWeek);
-    if (!deliveryDate) {
+    const deliveryKey = contractDeliveryDate(calendar.mondayKey, dayOfWeek);
+    if (!deliveryKey) {
       console.warn("[RECURRING_ORDERS] Dia inválido ignorado", { companyId, dayOfWeek });
       skipped++;
       continue;
     }
+    const deliveryDate = new Date(`${deliveryKey}T11:00:00Z`); // 08:00 em São Paulo
 
     const applicableScopes = scopes.filter((s) => weekMatchesNumber(isoWeek, s.weekNumber));
     if (applicableScopes.length === 0) { skipped++; continue; }
-    const deliveryKey = deliveryDate.toISOString().slice(0, 10);
     const companyContracts = contratosVigentes.filter((c) => c.empresaId === companyId &&
       new Date(c.dataInicio) <= new Date(`${deliveryKey}T23:59:59`) &&
       (!c.dataFim || new Date(c.dataFim) >= new Date(`${deliveryKey}T00:00:00`)));
@@ -310,10 +252,21 @@ export function startRecurringOrdersCron(): void {
   cron.schedule("0 6 * * 1", async () => {
     try {
       await runRecurringOrdersCron();
+      const today = brazilContractToday();
+      await runRecurringOrdersCron({ date: addContractDays(contractCalendar(today).mondayKey, 7), wholeWeek: true });
     } catch (err: any) {
       console.error("[RECURRING_ORDERS] Falha crítica no cron", { error: err?.message });
     }
-  });
+  }, { timezone: "America/Sao_Paulo" });
+
+  // Keep the next delivery date ready when scopes are added during the week.
+  cron.schedule("15 6 * * *", async () => {
+    try {
+      await runRecurringOrdersCron({ date: addContractDays(brazilContractToday(), 1) });
+    } catch (err: any) {
+      console.error("[RECURRING_ORDERS] Falha na preparação diária", { error: err?.message });
+    }
+  }, { timezone: "America/Sao_Paulo" });
 
   console.log("[RECURRING_ORDERS] Cron agendado: toda segunda-feira às 06:00");
 }

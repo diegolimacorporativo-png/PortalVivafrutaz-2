@@ -1,0 +1,25 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { addContractDays, brazilContractToday, contractCalendar, contractDeliveryDate } from "../../server/jobs/contract-calendar";
+
+test("terça e quinta do contrato correspondem às datas da mesma semana", () => {
+  const calendar = contractCalendar("2026-12-22");
+  assert.equal(calendar.weekday, "Terça-feira");
+  assert.equal(contractDeliveryDate(calendar.mondayKey, "Terça-feira"), "2026-12-22");
+  assert.equal(contractDeliveryDate(calendar.mondayKey, "Quinta-feira"), "2026-12-24");
+  assert.equal(contractCalendar("2026-12-24").weekKey, calendar.weekKey);
+});
+
+test("virada do ano usa o ano ISO e mantém a semana alternada", () => {
+  const calendar = contractCalendar("2027-01-01");
+  assert.equal(calendar.mondayKey, "2026-12-28");
+  assert.equal(calendar.weekKey, "2026-W53");
+  assert.equal(contractCalendar("2027-01-04").weekKey, "2027-W01");
+  assert.equal(addContractDays("2026-12-31", 1), "2027-01-01");
+});
+
+test("data brasileira e datas inválidas são tratadas explicitamente", () => {
+  assert.equal(brazilContractToday(new Date("2026-12-22T01:00:00Z")), "2026-12-21");
+  assert.throws(() => contractCalendar("2026-02-30"));
+  assert.equal(contractDeliveryDate("2026-12-21", "Dia inválido"), null);
+});

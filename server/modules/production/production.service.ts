@@ -5,6 +5,8 @@ import type { BatchWithItems } from "./production.repository";
 import { consolidateProduction } from "./production-consolidation";
 import { assessProductionPreview, fingerprintProductionConsolidation } from "./production-preview";
 import type { GenerateBatchBody, ManualBatchItemBody, ManualExportMappingBody } from "./production.validation";
+import { runRecurringOrdersCron } from "../../jobs/recurring-orders.cron";
+import { brazilContractToday, contractCalendar } from "../../jobs/contract-calendar";
 
 const ALLOWED_TRANSITIONS: Record<string, string[]> = {
   PENDENTE: ["EM_PRODUCAO"],
@@ -40,6 +42,17 @@ function buildPreview(consolidation: Awaited<ReturnType<typeof loadConsolidation
 }
 
 export const productionService = {
+  /** Explicitly materialize fixed-contract occurrences for the selected delivery date. */
+  async prepareContractDemand(date: string) {
+    assertProductionGlobalAccess();
+    contractCalendar(date);
+    if (date < brazilContractToday()) throw new BadRequestError("A preparação contratual não altera datas passadas.");
+    const existing = await productionRepository.findGlobalBatchByDate(date);
+    if (existing) throw new ConflictError("A produção desta data já foi gerada. O lote salvo permanece preservado.");
+    const result = await runRecurringOrdersCron({ date });
+    return { created: result.created, skipped: result.skipped, errors: result.errors };
+  },
+
   async getConsolidationForDate(productionDate: string) {
     assertProductionGlobalAccess();
     return productionRepository.withGlobalTransaction(async (tx) => {

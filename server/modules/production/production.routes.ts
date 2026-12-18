@@ -39,6 +39,12 @@ productionRouter.get(
   asyncHandler(productionController.consolidated),
 );
 
+productionRouter.post(
+  "/contract-demand/prepare",
+  validate(productionConsolidationQuerySchema, "body"),
+  asyncHandler(productionController.prepareContractDemand),
+);
+
 // GET  /api/production/batches          — list batches
 productionRouter.get(
   "/batches",
