@@ -19,6 +19,9 @@ test("the six contractual production lines are explicit and carry no recipe labe
   assert.deepEqual(CONTRACT_SCOPE_LINE_PRODUCTS.slice(1).map((line) => line.classification), [
     "PROCESSADOS", "PROCESSADOS", "PROCESSADOS", "PROCESSADOS", "PROCESSADOS",
   ]);
+  assert.deepEqual(CONTRACT_SCOPE_LINE_PRODUCTS.map((line) => line.familyCode), [
+    "ESTACAO", "VARIEDADE", "VARIEDADE", "SNACK", "MIX", "MIX",
+  ]);
   assert.equal(isContractScopeLineProduct({ category: CONTRACT_SCOPE_LINE_CATEGORY, name: "Fruta da Estação" }), true);
   assert.equal(isContractScopeLineProduct({ category: CONTRACT_SCOPE_LINE_CATEGORY, name: "Banana" }), false);
 });

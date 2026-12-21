@@ -124,14 +124,21 @@ function collectDemand(batch: ProductionExportBatch): { packaged: Map<ProcessedP
 
   for (const item of batch.items.filter((candidate) => candidate.productionClassification === "PROCESSADOS")) {
     const isContractLineCategory = item.category === CONTRACT_SCOPE_LINE_CATEGORY;
-    const contractLine = isContractLineCategory
+    const legacyContractLine = isContractLineCategory
       ? CONTRACT_SCOPE_LINE_PRODUCTS.find((line) => line.name === item.productName && line.classification === "PROCESSADOS")
       : undefined;
-    if (isContractLineCategory && !contractLine) {
+    const sourceContractLines = new Map(item.orderBreakdown.map((source) => [
+      source,
+      source.contractLineName
+        ? CONTRACT_SCOPE_LINE_PRODUCTS.find((line) => line.name === source.contractLineName && line.classification === "PROCESSADOS")
+        : undefined,
+    ]));
+    if (isContractLineCategory && !legacyContractLine && ![...sourceContractLines.values()].some(Boolean)) {
       unsupported.push({ batchItemId: item.batchItemId, productId: item.productId, productName: item.productName, reason: "LINHA_CONTRATUAL_PROCESSADA_NAO_RECONHECIDA" });
       continue;
     }
-    const identityKey = isContractLineCategory ? `${item.productId}:line:${normalize(item.productName)}` : String(item.productId);
+    const identityKey = isContractLineCategory && legacyContractLine
+      ? `${item.productId}:line:${normalize(item.productName)}` : String(item.productId);
     const priorName = productNames.get(identityKey);
     if (priorName && normalize(priorName) !== normalize(item.productName)) {
       unsupported.push({ orderId: item.orderBreakdown[0]?.orderId ?? 0, productId: item.productId, reason: "NOME_DIVERGENTE_PARA_O_MESMO_PRODUCT_ID_NO_SNAPSHOT" });
@@ -143,14 +150,16 @@ function collectDemand(batch: ProductionExportBatch): { packaged: Map<ProcessedP
       unsupported.push({ orderId: item.orderBreakdown[0]?.orderId ?? 0, productId: item.productId, reason: "TOTAL_DO_SNAPSHOT_DIVERGE_DA_COMPOSICAO_DE_ORIGEM" });
       continue;
     }
-    if (contractLine) {
+    if (legacyContractLine || [...sourceContractLines.values()].some(Boolean)) {
       for (const source of item.orderBreakdown) {
         if (source.excludedFromExport) continue;
+        const contractLine = sourceContractLines.get(source) ?? legacyContractLine;
+        if (!contractLine) continue;
         if (!Number.isFinite(Number(source.quantity)) || Number(source.quantity) <= 0) {
           unsupported.push({ itemId: source.itemId, orderId: source.orderId, productId: item.productId, reason: "QUANTIDADE_DE_ORIGEM_INVALIDA" });
           continue;
         }
-        const key = `${source.companyId}:${item.productName}:${item.unit}`;
+        const key = `${source.companyId}:${contractLine.name}:${item.unit}`;
         const demand = directLines.get(key) ?? {
           companyId: source.companyId, companyName: source.companyName, routeNames: new Set<string>(),
           productName: contractLine.name, unit: item.unit, quantity: 0,

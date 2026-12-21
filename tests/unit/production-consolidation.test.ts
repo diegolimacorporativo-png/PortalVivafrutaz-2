@@ -96,7 +96,7 @@ test("unknown contract line without a published composition stays blocked", () =
   assert.equal(result.pending.unidentifiedItems[0].reason, "LINHA_CONTRATUAL_NAO_RECONHECIDA");
 });
 
-test("exports a contractual line by its contract-only name before a weekly composition exists", () => {
+test("keeps the chosen catalog product while retaining its contract spreadsheet line", () => {
   const result = consolidateProduction(date, [source({
     productionOrigin: "CONTRACT_FIXED", contractOccurrenceValid: true,
     contractLineId: 22, contractLineName: "Pote Mix 100g plástico", contractLineFamilyCode: "MIX",
@@ -104,8 +104,8 @@ test("exports a contractual line by its contract-only name before a weekly compo
   })], []);
   assert.equal(result.pending.unidentifiedItems.length, 0);
   assert.equal(result.products.length, 1);
-  assert.equal(result.products[0].productName, "Pote Mix 100g plástico");
-  assert.equal(result.products[0].category, "Linhas Contratuais");
+  assert.equal(result.products[0].productName, "Maçã Gala");
+  assert.equal(result.products[0].category, "Frutas Processadas - (embalagem plástica)");
   assert.equal(result.products[0].productionClassification, "PROCESSADOS");
   assert.equal(result.products[0].totalQuantity, 8);
   assert.equal(result.products[0].sources[0].contractLineName, "Pote Mix 100g plástico");
@@ -120,7 +120,8 @@ test("exports explicit single-variety and mix packaging lines separately", () =>
     quantity: index + 1, unit: "pote",
   })), []);
   assert.equal(result.pending.unidentifiedItems.length, 0);
-  assert.deepEqual(result.products.map((product) => product.productName).sort(), [...names].sort());
+  assert.deepEqual(result.products.map((product) => product.productName), ["Maçã Gala", "Maçã Gala", "Maçã Gala"]);
+  assert.deepEqual(result.products.map((product) => product.sources[0].contractLineName).sort(), [...names].sort());
   assert.deepEqual(result.products.map((product) => product.totalQuantity).sort(), [1, 2, 3]);
 });
 
@@ -130,7 +131,7 @@ test("keeps Fruta da Estação in the In Natura production classification", () =
     contractLineId: 1, contractLineName: "Fruta da Estação", contractLineFamilyCode: "ESTACAO",
     quantity: 12,
   })], []);
-  assert.equal(result.products[0].productName, "Fruta da Estação");
+  assert.equal(result.products[0].productName, "Maçã Gala");
   assert.equal(result.products[0].productionClassification, "IN_NATURA");
   assert.equal(result.products[0].sources[0].contractLineName, "Fruta da Estação");
 });
