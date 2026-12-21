@@ -9,6 +9,11 @@ import {
   type ProductionExportSource,
 } from "./production-xlsx-mapping";
 import { patchXlsxWorksheet, type XlsxCellUpdate } from "./xlsx-ooxml";
+import {
+  CONTRACT_SCOPE_IN_NATURA_COLUMN,
+  CONTRACT_SCOPE_IN_NATURA_HEADER,
+  CONTRACT_SCOPE_LINE_CATEGORY,
+} from "../contract-lines/contract-production-lines";
 
 const IN_NATURA_FIRST_DATA_ROW = 12;
 const IN_NATURA_LAST_DATA_ROW = 219;
@@ -75,6 +80,9 @@ export function renderInNaturaWorkbook(template: Buffer, batch: ProductionExport
       });
     }
   }
+  if (!candidates.some((candidate) => normalize(candidate.header) === normalize(CONTRACT_SCOPE_IN_NATURA_HEADER))) {
+    candidates.push({ column: CONTRACT_SCOPE_IN_NATURA_COLUMN, header: CONTRACT_SCOPE_IN_NATURA_HEADER });
+  }
   if (!candidates.length) throw new ValidationError("O modelo In Natura está sem cabeçalhos de produtos.");
 
   const companies = new Map<number, {
@@ -118,14 +126,17 @@ export function renderInNaturaWorkbook(template: Buffer, batch: ProductionExport
       companies.set(source.companyId, destination);
       continue;
     }
-    const manualMatches = source.manualExportHeader
-      ? candidates.filter((candidate) => normalize(candidate.header) === normalize(source.manualExportHeader!))
+    const contractStationHeader = source.contractLineName === CONTRACT_SCOPE_IN_NATURA_HEADER
+      ? source.contractLineName : null;
+    const exportHeader = contractStationHeader ?? source.manualExportHeader;
+    const manualMatches = exportHeader
+      ? candidates.filter((candidate) => normalize(candidate.header) === normalize(exportHeader))
       : [];
     const columnMatch = source.manualExportColumn
       ? candidates.find((candidate) => candidate.column === source.manualExportColumn) : undefined;
     const resolved = source.manualExportColumn
       ? (columnMatch ? { column: columnMatch.column, status: "matched" as const } : { status: "unmatched" as const })
-      : source.manualExportHeader
+      : exportHeader
       ? (manualMatches.length === 1 ? { column: manualMatches[0].column, status: "matched" as const } : { status: manualMatches.length ? "ambiguous" as const : "unmatched" as const })
       : resolveInNaturaHeader(item.productName, source.subCategoryName, candidates, item.category);
     if (resolved.status !== "matched") {
@@ -176,7 +187,11 @@ export function renderInNaturaWorkbook(template: Buffer, batch: ProductionExport
     throw new ValidationError(`O modelo In Natura comporta ${IN_NATURA_LAST_DATA_ROW - IN_NATURA_FIRST_DATA_ROW + 1} linhas de empresa; o lote possui ${companyRows.length}.`);
   }
 
-  const updates: Map<string, XlsxCellUpdate> = new Map([["CH3", { value: dateLabel(batch.productionDate) }]]);
+  const updates: Map<string, XlsxCellUpdate> = new Map([
+    ["CH3", { value: dateLabel(batch.productionDate) }],
+    [`${excelColumn(CONTRACT_SCOPE_IN_NATURA_COLUMN)}7`, { value: CONTRACT_SCOPE_LINE_CATEGORY }],
+    [`${excelColumn(CONTRACT_SCOPE_IN_NATURA_COLUMN)}8`, { value: CONTRACT_SCOPE_IN_NATURA_HEADER }],
+  ]);
   companyRows.forEach(([, company], index) => {
     const row = IN_NATURA_FIRST_DATA_ROW + index;
     updates.set(`B${row}`, { value: company.display });

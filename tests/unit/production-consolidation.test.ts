@@ -87,13 +87,52 @@ test("expands a company-specific published contract line into real production fr
   assert.equal(result.pending.unidentifiedItems.length, 0);
 });
 
-test("contract line without a published composition stays blocked and is not exported as a fruit", () => {
+test("unknown contract line without a published composition stays blocked", () => {
   const result = consolidateProduction(date, [source({
     productionOrigin: "CONTRACT_FIXED", contractOccurrenceValid: true, contractLineId: 4,
     contractLineSnapshot: null,
   })], []);
   assert.equal(result.products.length, 0);
-  assert.equal(result.pending.unidentifiedItems[0].reason, "COMPOSICAO_CONTRATUAL_NAO_PUBLICADA");
+  assert.equal(result.pending.unidentifiedItems[0].reason, "LINHA_CONTRATUAL_NAO_RECONHECIDA");
+});
+
+test("exports a contractual line by its contract-only name before a weekly composition exists", () => {
+  const result = consolidateProduction(date, [source({
+    productionOrigin: "CONTRACT_FIXED", contractOccurrenceValid: true,
+    contractLineId: 22, contractLineName: "Pote Mix 100g plástico", contractLineFamilyCode: "MIX",
+    quantity: 8, unit: "pote", category: "Frutas Processadas - (embalagem plástica)",
+  })], []);
+  assert.equal(result.pending.unidentifiedItems.length, 0);
+  assert.equal(result.products.length, 1);
+  assert.equal(result.products[0].productName, "Pote Mix 100g plástico");
+  assert.equal(result.products[0].category, "Linhas Contratuais");
+  assert.equal(result.products[0].productionClassification, "PROCESSADOS");
+  assert.equal(result.products[0].totalQuantity, 8);
+  assert.equal(result.products[0].sources[0].contractLineName, "Pote Mix 100g plástico");
+});
+
+test("exports explicit single-variety and mix packaging lines separately", () => {
+  const names = ["Pote 100g 1 variedade plástico", "Pote 100g 1 variedade biodegradável", "Pote Mix 100g biodegradável"] as const;
+  const result = consolidateProduction(date, names.map((contractLineName, index) => source({
+    itemId: index + 1, orderId: 200 + index, productionOrigin: "CONTRACT_FIXED", contractOccurrenceValid: true,
+    contractLineId: 20 + index, contractLineName,
+    contractLineFamilyCode: contractLineName.startsWith("Pote Mix") ? "MIX" : "VARIEDADE",
+    quantity: index + 1, unit: "pote",
+  })), []);
+  assert.equal(result.pending.unidentifiedItems.length, 0);
+  assert.deepEqual(result.products.map((product) => product.productName).sort(), [...names].sort());
+  assert.deepEqual(result.products.map((product) => product.totalQuantity).sort(), [1, 2, 3]);
+});
+
+test("keeps Fruta da Estação in the In Natura production classification", () => {
+  const result = consolidateProduction(date, [source({
+    productionOrigin: "CONTRACT_FIXED", contractOccurrenceValid: true,
+    contractLineId: 1, contractLineName: "Fruta da Estação", contractLineFamilyCode: "ESTACAO",
+    quantity: 12,
+  })], []);
+  assert.equal(result.products[0].productName, "Fruta da Estação");
+  assert.equal(result.products[0].productionClassification, "IN_NATURA");
+  assert.equal(result.products[0].sources[0].contractLineName, "Fruta da Estação");
 });
 
 test("mantém embalagens Bio e P07 separadas no mesmo produto e preserva o endereço no snapshot de origem", () => {

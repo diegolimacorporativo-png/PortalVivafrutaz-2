@@ -39,7 +39,7 @@ export function fixedContractApplies(
   date: string,
 ): boolean {
   contractCalendar(date);
-  return company.active && company.clientType === "contratual" && company.contractModel === "fixo" &&
+  return company.active && company.clientType === "contratual" && ["fixo", "rotacao4", "rotacao5"].includes(company.contractModel ?? "") &&
     (!company.contractStartDate || company.contractStartDate <= date) &&
     (!company.contractEndDate || company.contractEndDate >= date);
 }

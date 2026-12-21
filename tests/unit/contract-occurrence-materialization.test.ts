@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { orderItems, recurringOrderLogItems, recurringOrderLogs } from "@shared/schema";
+import { contractScopeLines, orderItems, recurringOrderLogItems, recurringOrderLogs } from "@shared/schema";
 import { isUniqueOccurrenceConflict, persistContractOccurrence } from "../../server/modules/orders/contract-occurrence-materialization";
 
 function makeMemoryDb() {
@@ -41,15 +41,17 @@ function makeMemoryDb() {
           },
         }),
         select: () => ({
-          from: (table: unknown) => ({
-            where: () => ({
-              orderBy: async () => table === orderItems
-                ? draft.orders.filter((row) => row.orderId != null)
-                    .filter((row) => row.orderId === draft.orders.filter((candidate) => candidate.orderId == null).at(-1)?.id)
-                    .map((row) => ({ id: row.itemId, productId: row.productId, quantity: row.quantity }))
-                : [],
+          from: (table: unknown) => table === contractScopeLines
+            ? { where: async () => [] }
+            : ({
+              where: () => ({
+                orderBy: async () => table === orderItems
+                  ? draft.orders.filter((row) => row.orderId != null)
+                      .filter((row) => row.orderId === draft.orders.filter((candidate) => candidate.orderId == null).at(-1)?.id)
+                      .map((row) => ({ id: row.itemId, productId: row.productId, quantity: row.quantity }))
+                  : [],
+              }),
             }),
-          }),
         }),
       };
       try {

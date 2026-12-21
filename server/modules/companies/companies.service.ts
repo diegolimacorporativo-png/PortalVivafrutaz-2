@@ -134,7 +134,7 @@ export class CompaniesService {
     return this.repo.listScopes(companyId);
   }
 
-  createScope(
+  async createScope(
     companyId: number,
     body: any,
   ): Promise<ContractScope> {
@@ -158,7 +158,7 @@ export class CompaniesService {
     return this.repo.createScope(payload);
   }
 
-  updateScope(
+  async updateScope(
     scopeId: number,
     companyId: number,
     body: any,

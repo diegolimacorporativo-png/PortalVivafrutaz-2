@@ -49,6 +49,7 @@ export type CompanyForm = {
   manualAvgCost: string;
   contractStartDate: string;
   contractEndDate: string;
+  contractCycleStartDate: string;
   contractVigencia: string;
   stateRegistration: string;
   addressState: string;

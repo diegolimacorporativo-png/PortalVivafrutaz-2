@@ -19,6 +19,7 @@ import bcrypt from "bcryptjs";
 import { db, pool } from "../../database/db";
 import {
   companies,
+  products,
   contractScopes,
   contractAdjustments,
   companyAddresses,

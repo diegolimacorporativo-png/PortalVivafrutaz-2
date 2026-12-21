@@ -69,6 +69,7 @@ export function TabConfig({ formData, set, activeTab, setActiveTab }: TabConfigP
                 { value: "variavel",  label: "Contrato Variável",    desc: "Escopo base com ajustes permitidos" },
                 { value: "alternado", label: "Contrato Alternado",   desc: "Rotação quinzenal (Lista A / Lista B)" },
                 { value: "rotacao4",  label: "Rotação 4 Semanas",    desc: "Ciclo mensal (Listas A-D)" },
+                { value: "rotacao5",  label: "Rotação 5 Semanas",    desc: "Ciclo do Excel com até 22 dias úteis" },
               ].map(opt => (
                 <button key={opt.value} type="button" data-testid={`button-contractmodel-${opt.value}`}
                   onClick={() => set("contractModel", opt.value)}

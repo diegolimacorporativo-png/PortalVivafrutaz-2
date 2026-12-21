@@ -46,7 +46,7 @@ export const emptyForm: CompanyForm = {
   minWeeklyBilling: "", deliveryTime: "", adminFee: "0", billingTerm: "", billingType: "",
   billingFormat: "", paymentDates: "", financialNotes: "", deliveryConfigJson: null,
   autoCalcCost: true, autoPriceFromCatalog: false, manualAvgCost: "", contractStartDate: "",
-  contractEndDate: "", contractVigencia: "", stateRegistration: "", addressState: "",
+  contractEndDate: "", contractCycleStartDate: "", contractVigencia: "", stateRegistration: "", addressState: "",
   addressIbge: "", regimeTributario: "", defaultCfop: "",
 };
 
@@ -92,6 +92,7 @@ export function companyToForm(c: Company): CompanyForm {
     manualAvgCost: ca.manualAvgCost ? String(ca.manualAvgCost) : "",
     contractStartDate: ca.contractStartDate || "",
     contractEndDate: ca.contractEndDate || "",
+    contractCycleStartDate: ca.contractCycleStartDate || "",
     contractVigencia: ca.contractVigencia || "",
     stateRegistration: ca.stateRegistration || "",
     addressState: ca.addressState || "",

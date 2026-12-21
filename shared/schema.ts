@@ -56,7 +56,7 @@ export const companies = pgTable("companies", {
   // Configurações
   active: boolean("active").default(true).notNull(),
   clientType: text("client_type").default("mensal"),
-  contractModel: text("contract_model"), // "fixo" | "variavel" | "alternado" — only for clientType "contratual"
+  contractModel: text("contract_model"), // "fixo" | "variavel" | "alternado" | "rotacao4" | "rotacao5" — only for clientType "contratual"
   minWeeklyBilling: numeric("min_weekly_billing", { precision: 10, scale: 2 }),
   deliveryTime: text("delivery_time"),
   // Coordenadas geográficas (para cálculo de rota)
@@ -100,6 +100,7 @@ export const companies = pgTable("companies", {
   // Gestão de vigência contratual
   contractStartDate: date("contract_start_date"), // Data de início do contrato
   contractEndDate: date("contract_end_date"), // Data de fim (só para prazo_determinado)
+  contractCycleStartDate: date("contract_cycle_start_date"), // Monday anchor for a rotating four-week scope
   contractVigencia: text("contract_vigencia"), // 'prazo_indefinido' | 'prazo_determinado'
   // Security
   loginAttempts: integer("login_attempts").default(0).notNull(),
@@ -122,7 +123,7 @@ export const contractScopes = pgTable("contract_scopes", {
   id: serial("id").primaryKey(),
   companyId: integer("company_id").references(() => companies.id).notNull(),
   dayOfWeek: text("day_of_week").notNull(), // "Segunda-feira", "Terça-feira", etc.
-  weekNumber: integer("week_number"), // null = all weeks; 1 or 2 for "alternado" contracts
+  weekNumber: integer("week_number"), // null = all weeks; 1-2 alternado, 1-4 rotacao4, 1-5 rotacao5
   scopeCategory: text("scope_category"), // category label (from categories table name)
   productId: integer("product_id").notNull(),
   quantity: integer("quantity").notNull().default(1),

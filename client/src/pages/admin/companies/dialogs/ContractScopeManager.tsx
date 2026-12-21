@@ -21,6 +21,7 @@ interface ContractScopeManagerProps {
   priceGroupId: number | null;
   onFlagChange: (flag: string, val: any) => void;
   clientType: string;
+  contractCycleStartDate: string;
 }
 
 const WEEK_DAYS = ["Segunda-feira", "Terça-feira", "Quarta-feira", "Quinta-feira", "Sexta-feira"];
@@ -30,6 +31,7 @@ const inputCls  = "px-2.5 py-1.5 rounded-lg border border-border text-xs focus:b
 export function ContractScopeManager({
   company, contractModel, hiddenIds, onDelete,
   autoCalcCost, autoPriceFromCatalog, manualAvgCost, priceGroupId, onFlagChange, clientType,
+  contractCycleStartDate,
 }: ContractScopeManagerProps) {
   const { data: products } = useProducts();
   const queryClient = useQueryClient();
@@ -133,14 +135,14 @@ export function ContractScopeManager({
     }
   };
 
+  const isContractualScope = clientType?.toLowerCase() === "contratual";
+  const allActiveProducts = (products || []).filter((p: any) => p.active);
   const getProductsForCategory = (cat: string) => {
-    const all = (products || []).filter((p: any) => p.active);
-    if (!cat) return all;
-    return all.filter((p: any) => p.category === cat);
+    if (!cat) return allActiveProducts;
+    return allActiveProducts.filter((p: any) => p.category === cat);
   };
 
   const newItemProducts = getProductsForCategory(newItem.scopeCategory);
-  const allActiveProducts = (products || []).filter((p: any) => p.active);
 
   const handleNewCategoryChange = (cat: string) => {
     const filtered = getProductsForCategory(cat);
@@ -170,7 +172,7 @@ export function ContractScopeManager({
         unitPrice: newItem.unitPrice ? Number(newItem.unitPrice) : null,
         averageCost: newItem.averageCost ? Number(newItem.averageCost) : null,
       };
-      if ((contractModel === "alternado" || contractModel === "rotacao4") && newItem.weekNumber) {
+      if ((contractModel === "alternado" || contractModel === "rotacao4" || contractModel === "rotacao5") && newItem.weekNumber) {
         body.weekNumber = Number(newItem.weekNumber);
       }
       const res = await fetchWithAuth(`/api/companies/${company.id}/contract-scopes`, {
@@ -263,11 +265,12 @@ export function ContractScopeManager({
 
   const isAlternado = contractModel === "alternado";
   const isRotacao4 = contractModel === "rotacao4";
-  const hasWeekRotation = isAlternado || isRotacao4;
+  const isRotacao5 = contractModel === "rotacao5";
+  const hasWeekRotation = isAlternado || isRotacao4 || isRotacao5;
 
   const WEEK_LABELS: Record<string, string> = {
     "": "Todas", "0": "Todas",
-    "1": "Sem. 1 (A)", "2": "Sem. 2 (B)", "3": "Sem. 3 (C)", "4": "Sem. 4 (D)",
+    "1": "Sem. 1 (A)", "2": "Sem. 2 (B)", "3": "Sem. 3 (C)", "4": "Sem. 4 (D)", "5": "Sem. 5 (E)",
   };
 
   const visibleScopes = (scopes || []).filter((s: any) => !hiddenIds.includes(s.id));
@@ -315,9 +318,19 @@ export function ContractScopeManager({
            : contractModel === "variavel" ? "Contrato Variável — Escopo base com ajustes permitidos"
            : contractModel === "alternado" ? "Contrato Alternado — Rotação quinzenal (Lista A / B)"
            : contractModel === "rotacao4" ? "Rotação 4 Semanas — Ciclo mensal (Listas A–D)"
+           : contractModel === "rotacao5" ? "Rotação 5 Semanas — Ciclo de dias úteis do Excel (Listas A–E)"
            : "Defina o modelo de contrato na aba Configurações"}
         </p>
       </div>
+
+      {(contractModel === "rotacao4" || contractModel === "rotacao5") && <div className="p-3 rounded-xl border border-border bg-muted/10">
+        <label className="block text-xs font-bold text-foreground mb-1">Início do ciclo de {contractModel === "rotacao5" ? "cinco" : "quatro"} semanas</label>
+        <input type="date" value={contractCycleStartDate || ""}
+          onChange={(event) => onFlagChange("contractCycleStartDate", event.target.value)}
+          className="px-2.5 py-1.5 rounded-lg border border-border text-xs focus:border-primary outline-none bg-background" />
+        <p className="text-xs text-muted-foreground mt-1">Informe uma segunda-feira. A semana 1 começa nessa data e as semanas do ciclo se repetem.</p>
+        {!contractCycleStartDate && <p className="text-xs text-destructive mt-1">Sem a data inicial, itens marcados para as semanas do ciclo não serão gerados automaticamente.</p>}
+      </div>}
 
       {/* Config flags */}
       <div className="p-3 rounded-xl border border-border bg-muted/10 flex flex-wrap gap-4">
@@ -431,10 +444,11 @@ export function ContractScopeManager({
               <option value="">Semana...</option>
               <option value="1">Semana 1 (Lista A)</option>
               <option value="2">Semana 2 (Lista B)</option>
-              {isRotacao4 && (
+              {(isRotacao4 || isRotacao5) && (
                 <>
                   <option value="3">Semana 3 (Lista C)</option>
                   <option value="4">Semana 4 (Lista D)</option>
+                  {isRotacao5 && <option value="5">Semana 5 (Lista E)</option>}
                 </>
               )}
             </select>

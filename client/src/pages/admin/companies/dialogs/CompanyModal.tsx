@@ -176,6 +176,7 @@ export function CompanyModal({ isOpen, editingCompany, onClose, onSuccess }: Com
       manualAvgCost: formData.manualAvgCost ? Number(formData.manualAvgCost) : null,
       contractStartDate: formData.contractStartDate || null,
       contractEndDate: formData.contractEndDate || null,
+      contractCycleStartDate: formData.contractCycleStartDate || null,
       contractVigencia: formData.contractVigencia || null,
       stateRegistration: formData.stateRegistration || null,
       addressState: formData.addressState || null,
@@ -306,6 +307,7 @@ export function CompanyModal({ isOpen, editingCompany, onClose, onSuccess }: Com
             priceGroupId={formData.priceGroupId ? Number(formData.priceGroupId) : null}
             onFlagChange={(flag, val) => set(flag, val)}
             clientType={formData.clientType}
+            contractCycleStartDate={formData.contractCycleStartDate}
           />
         )}
 
