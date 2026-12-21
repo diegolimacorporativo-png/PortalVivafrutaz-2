@@ -5,6 +5,8 @@ import { contractCalendar } from "../../jobs/contract-calendar";
 
 export interface ProductionConsolidationSource {
   contractLineId?: number | null;
+  contractLineName?: string | null;
+  contractLineFamilyCode?: string | null;
   contractCompositionId?: number | null;
   contractLineSnapshot?: { id: number; companyId: number; lineId: number; weekStart: string; version: number; items: Array<{ productId: number; productName: string; category: string; unit: string; productionClassification: "IN_NATURA" | "PROCESSADOS"; isIndustrialized: boolean; quantity: number }> } | null;
   itemId: number;
@@ -61,6 +63,7 @@ export interface ProductionSourceBreakdown {
   deliveryAddressId?: number | null;
   deliveryAddress?: ProductionConsolidationSource["deliveryAddress"];
   contractLineId?: number;
+  contractLineName?: string;
   contractCompositionSnapshot?: {
     compositionId: number; companyId: number; lineId: number; weekStart: string; version: number;
     commercialQuantity: number; quantityPerUnit: number;
@@ -205,35 +208,46 @@ export function consolidateProduction(
     if (row.contractLineId != null) {
       const composition = row.contractLineSnapshot;
       if (!composition) {
-        unidentified.push({ itemId: row.itemId, orderId: row.orderId, orderCode: row.orderCode,
-          companyId: row.companyId, companyName: row.companyName,
-          sourceDescription: row.sourceDescriptionSnapshot ?? row.productName, quantity: commercialQuantity,
-          reason: "COMPOSICAO_CONTRATUAL_NAO_PUBLICADA", contractLineId: row.contractLineId, contractLineSnapshot: null });
-        continue;
-      }
-      const expectedWeek = contractCalendar(dateOnly(row.deliveryDate)).mondayKey;
-      if (composition.companyId !== row.companyId || composition.lineId !== row.contractLineId ||
-        composition.weekStart !== expectedWeek || !composition.items.length ||
-        composition.items.some(item => !item.unit || !item.productionClassification)) {
-        unidentified.push({ itemId: row.itemId, orderId: row.orderId, orderCode: row.orderCode,
-          companyId: row.companyId, companyName: row.companyName,
-          sourceDescription: row.sourceDescriptionSnapshot ?? row.productName, quantity: commercialQuantity,
-          reason: "COMPOSICAO_CONTRATUAL_INVALIDA", contractLineId: row.contractLineId, contractLineSnapshot: composition });
-        continue;
-      }
-      try {
-        productionRows = expandContractLineSource({
-          itemId: row.itemId, orderId: row.orderId, orderCode: row.orderCode,
-          companyId: row.companyId, companyName: row.companyName, deliveryDate: row.deliveryDate,
-          quantity: commercialQuantity, productionOrigin: row.productionOrigin ?? "",
-          deliveryAddressId: row.deliveryAddressId, deliveryAddress: row.deliveryAddress,
-        }, composition);
-      } catch {
-        unidentified.push({ itemId: row.itemId, orderId: row.orderId, orderCode: row.orderCode,
-          companyId: row.companyId, companyName: row.companyName,
-          sourceDescription: row.sourceDescriptionSnapshot ?? row.productName, quantity: commercialQuantity,
-          reason: "COMPOSICAO_CONTRATUAL_INVALIDA", contractLineId: row.contractLineId, contractLineSnapshot: composition });
-        continue;
+        const classification = row.contractLineFamilyCode === "ESTACAO" ? "IN_NATURA"
+          : ["VARIEDADE", "MIX", "SNACK", "OLEAGINOSAS", "PROCESSADO"].includes(row.contractLineFamilyCode ?? "")
+            ? "PROCESSADOS" : null;
+        if (!row.contractLineName?.trim() || !classification) {
+          unidentified.push({ itemId: row.itemId, orderId: row.orderId, orderCode: row.orderCode,
+            companyId: row.companyId, companyName: row.companyName,
+            sourceDescription: row.sourceDescriptionSnapshot ?? row.productName, quantity: commercialQuantity,
+            reason: "LINHA_CONTRATUAL_NAO_RECONHECIDA", contractLineId: row.contractLineId, contractLineSnapshot: null });
+          continue;
+        }
+        // Until a weekly composition is published, keep the contracted line
+        // visible in production under its own name and preserve the scoped
+        // product's unit and quantity. No product catalog record is created.
+        productionRows = [{ ...row, productName: row.contractLineName,
+          category: "Linhas Contratuais", productionClassification: classification, contractLineDirect: true }];
+      } else {
+        const expectedWeek = contractCalendar(dateOnly(row.deliveryDate)).mondayKey;
+        if (composition.companyId !== row.companyId || composition.lineId !== row.contractLineId ||
+          composition.weekStart !== expectedWeek || !composition.items.length ||
+          composition.items.some(item => !item.unit || !item.productionClassification)) {
+          unidentified.push({ itemId: row.itemId, orderId: row.orderId, orderCode: row.orderCode,
+            companyId: row.companyId, companyName: row.companyName,
+            sourceDescription: row.sourceDescriptionSnapshot ?? row.productName, quantity: commercialQuantity,
+            reason: "COMPOSICAO_CONTRATUAL_INVALIDA", contractLineId: row.contractLineId, contractLineSnapshot: composition });
+          continue;
+        }
+        try {
+          productionRows = expandContractLineSource({
+            itemId: row.itemId, orderId: row.orderId, orderCode: row.orderCode,
+            companyId: row.companyId, companyName: row.companyName, deliveryDate: row.deliveryDate,
+            quantity: commercialQuantity, productionOrigin: row.productionOrigin ?? "",
+            deliveryAddressId: row.deliveryAddressId, deliveryAddress: row.deliveryAddress,
+          }, composition);
+        } catch {
+          unidentified.push({ itemId: row.itemId, orderId: row.orderId, orderCode: row.orderCode,
+            companyId: row.companyId, companyName: row.companyName,
+            sourceDescription: row.sourceDescriptionSnapshot ?? row.productName, quantity: commercialQuantity,
+            reason: "COMPOSICAO_CONTRATUAL_INVALIDA", contractLineId: row.contractLineId, contractLineSnapshot: composition });
+          continue;
+        }
       }
     }
 
@@ -262,7 +276,7 @@ export function consolidateProduction(
       else if (/\b(?:p07|plastico|plastica)\b/.test(normalizedSubCategory)) normalizedSubCategory = `packaging:plastic:${packageWeight}`;
       const subCategoryKey = normalizedSubCategory || `legacy-id:${productRow.subCategoryId ?? "none"}`;
       const isIndustrialized = productRow.isIndustrialized === true;
-      const groupKey = `${productRow.productId}:${unit}:${productionClassification}:${subCategoryKey}:industrialized=${isIndustrialized}`;
+      const groupKey = `${productRow.productId}:${row.contractLineId ?? "no-line"}:${unit}:${productionClassification}:${subCategoryKey}:industrialized=${isIndustrialized}`;
       const group: ProductionConsolidation["products"][number] = productGroups.get(groupKey) ?? {
         productId: productRow.productId, productName: productRow.productName, category: productRow.category,
         subCategoryId: productRow.subCategoryId ?? null, subCategoryName: productRow.subCategoryName ?? null,
@@ -278,6 +292,7 @@ export function consolidateProduction(
         subCategoryId: productRow.subCategoryId ?? null, subCategoryName: productRow.subCategoryName ?? null,
         isIndustrialized, deliveryAddressId: row.deliveryAddressId ?? null, deliveryAddress: row.deliveryAddress ?? null,
         ...(row.contractLineId != null ? { contractLineId: row.contractLineId } : {}),
+        ...(productRow.contractLineDirect === true && row.contractLineName ? { contractLineName: row.contractLineName } : {}),
         ...(productRow.contractCompositionSnapshot ? { contractCompositionSnapshot: productRow.contractCompositionSnapshot } : {}),
       });
       productGroups.set(groupKey, group);

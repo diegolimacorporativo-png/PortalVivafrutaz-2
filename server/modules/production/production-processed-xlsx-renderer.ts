@@ -1,7 +1,12 @@
 import * as XLSX from "xlsx";
 import { ValidationError } from "../../shared/errors/AppError";
 import { classifyProcessedPackaging, type ProcessedPackaging, type ProductionExportBatch, type ProductionExportItem } from "./production-xlsx-mapping";
-import { patchXlsxWorksheet, type XlsxCellUpdate } from "./xlsx-ooxml";
+import { appendXlsxWorksheetRows, patchXlsxWorksheet, type XlsxCellUpdate } from "./xlsx-ooxml";
+import {
+  CONTRACT_SCOPE_LINE_CATEGORY,
+  CONTRACT_SCOPE_LINE_PRODUCTS,
+  type ContractScopeLineProductName,
+} from "../contract-lines/contract-production-lines";
 
 export type ProductionShift = "morning" | "afternoon";
 
@@ -35,6 +40,14 @@ interface CompanyDemand {
 
 interface RowGroup { first: number; last: number }
 interface ProductSlot { row: number; productCell: string; quantityCell: string }
+interface ContractLineDemand {
+  companyId: number;
+  companyName: string;
+  routeNames: Set<string>;
+  productName: ContractScopeLineProductName;
+  unit: string;
+  quantity: number;
+}
 
 const normalize = (value: string) => value.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
   .toLocaleLowerCase("pt-BR").replace(/\s+/g, " ").trim();
@@ -103,21 +116,49 @@ function productSlots(sheet: XLSX.WorkSheet, group: RowGroup): ProductSlot[] {
   return result;
 }
 
-function collectDemand(batch: ProductionExportBatch): Map<ProcessedPackaging, CompanyDemand[]> {
+function collectDemand(batch: ProductionExportBatch): { packaged: Map<ProcessedPackaging, CompanyDemand[]>; contractLines: ContractLineDemand[] } {
   const grouped = new Map<ProcessedPackaging, Map<number, CompanyDemand>>();
+  const directLines = new Map<string, ContractLineDemand>();
   const unsupported: Array<Record<string, unknown>> = [];
-  const productNames = new Map<number, string>();
+  const productNames = new Map<string, string>();
 
   for (const item of batch.items.filter((candidate) => candidate.productionClassification === "PROCESSADOS")) {
-    const priorName = productNames.get(item.productId);
+    const isContractLineCategory = item.category === CONTRACT_SCOPE_LINE_CATEGORY;
+    const contractLine = isContractLineCategory
+      ? CONTRACT_SCOPE_LINE_PRODUCTS.find((line) => line.name === item.productName && line.classification === "PROCESSADOS")
+      : undefined;
+    if (isContractLineCategory && !contractLine) {
+      unsupported.push({ batchItemId: item.batchItemId, productId: item.productId, productName: item.productName, reason: "LINHA_CONTRATUAL_PROCESSADA_NAO_RECONHECIDA" });
+      continue;
+    }
+    const identityKey = isContractLineCategory ? `${item.productId}:line:${normalize(item.productName)}` : String(item.productId);
+    const priorName = productNames.get(identityKey);
     if (priorName && normalize(priorName) !== normalize(item.productName)) {
       unsupported.push({ orderId: item.orderBreakdown[0]?.orderId ?? 0, productId: item.productId, reason: "NOME_DIVERGENTE_PARA_O_MESMO_PRODUCT_ID_NO_SNAPSHOT" });
       continue;
     }
-    productNames.set(item.productId, item.productName);
+    productNames.set(identityKey, item.productName);
     const sourceTotal = item.orderBreakdown.reduce((sum, source) => sum + Number(source.quantity), 0);
     if (!Number.isFinite(Number(item.totalQuantity)) || Math.abs(sourceTotal - Number(item.totalQuantity)) > 0.000001) {
       unsupported.push({ orderId: item.orderBreakdown[0]?.orderId ?? 0, productId: item.productId, reason: "TOTAL_DO_SNAPSHOT_DIVERGE_DA_COMPOSICAO_DE_ORIGEM" });
+      continue;
+    }
+    if (contractLine) {
+      for (const source of item.orderBreakdown) {
+        if (source.excludedFromExport) continue;
+        if (!Number.isFinite(Number(source.quantity)) || Number(source.quantity) <= 0) {
+          unsupported.push({ itemId: source.itemId, orderId: source.orderId, productId: item.productId, reason: "QUANTIDADE_DE_ORIGEM_INVALIDA" });
+          continue;
+        }
+        const key = `${source.companyId}:${item.productName}:${item.unit}`;
+        const demand = directLines.get(key) ?? {
+          companyId: source.companyId, companyName: source.companyName, routeNames: new Set<string>(),
+          productName: contractLine.name, unit: item.unit, quantity: 0,
+        };
+        if (source.routeName?.trim() && source.routeName !== "Sem Rota") demand.routeNames.add(source.routeName.trim());
+        demand.quantity += Number(source.quantity);
+        directLines.set(key, demand);
+      }
       continue;
     }
     for (const source of item.orderBreakdown) {
@@ -147,7 +188,10 @@ function collectDemand(batch: ProductionExportBatch): Map<ProcessedPackaging, Co
   if (unsupported.length) {
     throw new ValidationError("A exportação de Processados foi bloqueada: existem embalagens, quantidades ou origens que precisam de conferência manual.", { unresolved: unsupported });
   }
-  return new Map([...grouped].map(([packaging, addresses]) => [packaging, [...addresses.values()]]));
+  return {
+    packaged: new Map([...grouped].map(([packaging, addresses]) => [packaging, [...addresses.values()]])),
+    contractLines: [...directLines.values()].sort((a, b) => a.companyName.localeCompare(b.companyName, "pt-BR") || a.productName.localeCompare(b.productName, "pt-BR")),
+  };
 }
 
 /** Writes snapshot-only Processados rows into the official template for the selected shift. */
@@ -160,8 +204,8 @@ export function renderProcessedWorkbook(
   const sheetName = workbook.SheetNames[0];
   const sheet = sheetName ? workbook.Sheets[sheetName] : undefined;
   if (!sheet) throw new ValidationError("O modelo Processados não contém a aba operacional esperada.");
-  const demands = collectDemand(batch);
-  if (!demands.size) throw new ValidationError("O lote não possui itens Processados com origem para exportar.");
+  const { packaged: demands, contractLines } = collectDemand(batch);
+  if (!demands.size && !contractLines.length) throw new ValidationError("O lote não possui itens Processados com origem para exportar.");
 
   const updates = workbookDateFields(sheet, batch.productionDate);
   for (const [packaging, companies] of demands) {
@@ -204,5 +248,13 @@ export function renderProcessedWorkbook(
     }
   }
 
-  return patchXlsxWorksheet(template, "xl/worksheets/sheet1.xml", updates);
+  let output = patchXlsxWorksheet(template, "xl/worksheets/sheet1.xml", updates);
+  if (contractLines.length) {
+    output = appendXlsxWorksheetRows(output, "xl/worksheets/sheet1.xml", [
+      ["LINHAS CONTRATUAIS"],
+      ["Empresa", "Rota", "Linha contratual", "Quantidade", "Unidade"],
+      ...contractLines.map((line) => [line.companyName, [...line.routeNames].sort().join(" / "), line.productName, line.quantity, line.unit]),
+    ]);
+  }
+  return output;
 }

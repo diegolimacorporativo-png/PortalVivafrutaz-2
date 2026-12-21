@@ -59,10 +59,18 @@ const companyNumericOverrides = {
   manualAvgCost:    numericCoerce,
 };
 
+const contractCycleDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Informe a data inicial do ciclo.")
+  .nullable().optional().refine((value) => {
+    if (!value) return true;
+    const parsed = new Date(`${value}T00:00:00.000Z`);
+    return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value && parsed.getUTCDay() === 1;
+  }, "O início do ciclo precisa ser uma segunda-feira.");
+
 export const createCompanySchema = insertCompanySchema
   .omit({ password: true })
   .extend({
     ...companyNumericOverrides,
+    contractCycleStartDate: contractCycleDate,
     // The database column remains NOT NULL for legacy compatibility, while
     // company onboarding may omit this contact until the customer supplies it.
     contactName: z.string().trim().optional().default(""),
@@ -95,7 +103,7 @@ export const deliverySuggestionsQuerySchema = z.object({
 // ── Contract scopes ─────────────────────────────────────────────────────
 export const createContractScopeBodySchema = z.object({
   dayOfWeek: z.string().min(1, "Dia da semana obrigatório"),
-  weekNumber: z.number().int().nullable().optional(),
+  weekNumber: z.number().int().min(1).max(5).nullable().optional(),
   scopeCategory: z.string().nullable().optional(),
   productId: z.union([z.string(), z.number()]).transform((v) => Number(v)),
   quantity: z

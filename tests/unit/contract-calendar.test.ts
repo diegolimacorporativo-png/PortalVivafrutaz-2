@@ -33,3 +33,10 @@ test("contrato fixo do cadastro da empresa respeita vigÃªncia inclusiva e situaÃ
   assert.equal(fixedContractApplies({ ...company, active: false }, "2026-12-22"), false);
   assert.equal(fixedContractApplies({ ...company, contractModel: "variavel" }, "2026-12-22"), false);
 });
+
+test("rotating contractual scope models use the same active-date eligibility", () => {
+  const company = { active: true, clientType: "contratual", contractModel: "rotacao5", contractStartDate: null, contractEndDate: null };
+  assert.equal(fixedContractApplies(company, "2026-12-22"), true);
+  assert.equal(fixedContractApplies({ ...company, contractModel: "rotacao4" }, "2026-12-22"), true);
+  assert.equal(fixedContractApplies({ ...company, contractModel: "alternado" }, "2026-12-22"), false);
+});

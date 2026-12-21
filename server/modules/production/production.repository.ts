@@ -13,6 +13,8 @@ import {
   recurringOrderLogItems,
   contractScopes,
   contractLineOrderSnapshots,
+  contractProductLines,
+  contractLineFamilies,
   weeklyLineCompositions,
   weeklyLineCompositionItems,
   contratosClientes,
@@ -33,6 +35,7 @@ import type { ProductionConsolidationSource, MissingContractOccurrence } from ".
 import { assertProductionGlobalAccess } from "./production-authorization";
 import { isManualCatalogSelectionCompatible } from "./manual-catalog-scope.policy";
 import { contractCalendar } from "../../jobs/contract-calendar";
+import { contractScopeWeekMatches } from "../../jobs/contract-cycle.policy";
 
 // ─── Types ─────────────────────────────────────────────────────
 
@@ -57,6 +60,7 @@ export interface OrderBreakdownEntry {
   manualPackaging?: "BIO_100G" | "P07_PLASTIC_100G" | "POT_200G" | "PET" | "KG";
   manualMappingAudit?: { userId: number; at: string; justification: string };
   contractLineId?: number;
+  contractLineName?: string;
   contractCompositionSnapshot?: {
     compositionId: number; companyId: number; lineId: number; weekStart: string; version: number;
     commercialQuantity: number; quantityPerUnit: number;
@@ -111,6 +115,13 @@ function productionCalendar(dateValue: string) {
 
 function contractualOccurrenceForItem(productionDate: string, executor: any = db) {
   const { weekday, isoWeek, weekKey } = contractCalendar(productionDate);
+  const currentMonday = contractCalendar(productionDate).mondayKey;
+  const cycleScopeMatches = sql`(
+    ${contractScopes.weekNumber} IS NULL OR
+    (${companies.contractModel} = 'rotacao4' AND ${contractScopes.weekNumber} = ((((${currentMonday}::date - ${companies.contractCycleStartDate}) / 7) % 4) + 1)) OR
+    (${companies.contractModel} = 'rotacao5' AND ${contractScopes.weekNumber} = ((((${currentMonday}::date - ${companies.contractCycleStartDate}) / 7) % 5) + 1)) OR
+    ((${companies.contractModel} IS NULL OR ${companies.contractModel} NOT IN ('rotacao4', 'rotacao5')) AND ${contractScopes.weekNumber} = ${isoWeek % 2 === 1 ? 1 : 2})
+  )`;
   return exists(
     executor.select({ id: recurringOrderLogItems.id })
       .from(recurringOrderLogItems)
@@ -136,7 +147,7 @@ function contractualOccurrenceForItem(productionDate: string, executor: any = db
         eq(contractScopes.companyId, orders.companyId),
         eq(contractScopes.productId, orderItems.productId),
         eq(contractScopes.dayOfWeek, weekday),
-        or(isNull(contractScopes.weekNumber), eq(contractScopes.weekNumber, isoWeek % 2 === 1 ? 1 : 2)),
+        cycleScopeMatches,
         eq(recurringOrderLogItems.orderItemId, orderItems.id),
         eq(recurringOrderLogItems.quantity, orderItems.quantity),
       )),
@@ -226,6 +237,8 @@ export const productionRepository = {
         ),
         contractOccurrenceValid: contractualOccurrenceForItem(productionDate, executor),
         contractLineId: contractLineOrderSnapshots.lineId,
+        contractLineName: contractProductLines.name,
+        contractLineFamilyCode: contractLineFamilies.code,
         contractLineCompanyId: contractLineOrderSnapshots.companyId,
         contractCompositionId: contractLineOrderSnapshots.compositionId,
       })
@@ -233,6 +246,8 @@ export const productionRepository = {
       .innerJoin(orders, eq(orderItems.orderId, orders.id))
       .leftJoin(products, eq(orderItems.productId, products.id))
       .leftJoin(contractLineOrderSnapshots, eq(contractLineOrderSnapshots.orderItemId, orderItems.id))
+      .leftJoin(contractProductLines, eq(contractProductLines.id, contractLineOrderSnapshots.lineId))
+      .leftJoin(contractLineFamilies, eq(contractLineFamilies.id, contractProductLines.familyId))
       .innerJoin(companies, eq(orders.companyId, companies.id))
       .leftJoin(companyAddresses, and(
         eq(companyAddresses.id, orders.deliveryAddressId),
@@ -286,6 +301,8 @@ export const productionRepository = {
       contractOccurrenceValid: row.contractOccurrenceValid === true,
       contractLineSnapshot: selectLineComposition(row.companyId, row.contractLineId, weekStart, row.contractCompositionId,
         compositionsByLine.get(`${row.companyId}:${row.contractLineId}`) ?? []),
+      contractLineName: row.contractLineName ?? null,
+      contractLineFamilyCode: row.contractLineFamilyCode ?? null,
     }));
   },
 
@@ -305,6 +322,9 @@ export const productionRepository = {
       productId: contractScopes.productId,
       productName: products.name,
       quantity: contractScopes.quantity,
+      weekNumber: contractScopes.weekNumber,
+      contractModel: companies.contractModel,
+      cycleStartMonday: companies.contractCycleStartDate,
     }).from(contractScopes)
       .innerJoin(companies, eq(companies.id, contractScopes.companyId))
       .innerJoin(contratosClientes, eq(contratosClientes.empresaId, companies.id))
@@ -313,22 +333,27 @@ export const productionRepository = {
         eq(companies.active, true),
         eq(contratosClientes.status, "ativo"),
         eq(contractScopes.dayOfWeek, calendar.weekday),
-        or(isNull(contractScopes.weekNumber), eq(contractScopes.weekNumber, calendar.isoWeek % 2 === 1 ? 1 : 2)),
       ));
 
     const fixedCandidates = await executor.select({
       scopeId: contractScopes.id, companyId: companies.id, companyName: companies.companyName,
       contractId: companies.id, contractStart: companies.contractStartDate, contractEnd: companies.contractEndDate,
       productId: contractScopes.productId, productName: products.name, quantity: contractScopes.quantity,
+      weekNumber: contractScopes.weekNumber, contractModel: companies.contractModel,
+      cycleStartMonday: companies.contractCycleStartDate,
     }).from(contractScopes)
       .innerJoin(companies, eq(companies.id, contractScopes.companyId))
       .leftJoin(products, eq(products.id, contractScopes.productId))
       .where(and(eq(companies.active, true), eq(companies.clientType, "contratual"),
-        eq(companies.contractModel, "fixo"), eq(contractScopes.dayOfWeek, calendar.weekday),
-        or(isNull(contractScopes.weekNumber), eq(contractScopes.weekNumber, calendar.isoWeek % 2 === 1 ? 1 : 2))));
-    const fixedIds = new Set(fixedCandidates.map((row: any) => row.companyId));
-    candidates.splice(0, candidates.length, ...candidates.filter((row: any) => !fixedIds.has(row.companyId)),
-      ...fixedCandidates.map((row: any) => ({ ...row, contractId: null, fixedCompany: true })));
+        inArray(companies.contractModel, ["fixo", "rotacao4", "rotacao5"]), eq(contractScopes.dayOfWeek, calendar.weekday)));
+    const appliesThisWeek = (row: any) => contractScopeWeekMatches({ contractModel: row.contractModel,
+      weekNumber: row.weekNumber, isoWeek: calendar.isoWeek, currentMonday: calendar.mondayKey,
+      cycleStartMonday: row.cycleStartMonday });
+    const matchingCandidates = candidates.filter(appliesThisWeek);
+    const matchingFixedCandidates = fixedCandidates.filter(appliesThisWeek);
+    const fixedIds = new Set(matchingFixedCandidates.map((row: any) => row.companyId));
+    candidates.splice(0, candidates.length, ...matchingCandidates.filter((row: any) => !fixedIds.has(row.companyId)),
+      ...matchingFixedCandidates.map((row: any) => ({ ...row, contractId: null, fixedCompany: true })));
 
     const validCandidates = candidates.filter((row: any) => {
       if (row.fixedCompany) return (!row.contractStart || String(row.contractStart).slice(0, 10) <= productionDate) &&

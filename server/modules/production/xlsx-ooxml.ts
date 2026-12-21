@@ -15,6 +15,8 @@ interface ZipEntry {
 
 export type XlsxCellUpdate = { value: string | number | null; formula?: string; preserveFormula?: boolean };
 
+export type XlsxAppendRow = Array<string | number | null>;
+
 const CRC_TABLE = Uint32Array.from({ length: 256 }, (_, value) => {
   let crc = value;
   for (let bit = 0; bit < 8; bit++) crc = crc & 1 ? 0xedb88320 ^ (crc >>> 1) : crc >>> 1;
@@ -138,6 +140,17 @@ function columnNumber(reference: string): number {
   return number;
 }
 
+function columnLetters(value: number): string {
+  let number = value;
+  let result = "";
+  while (number > 0) {
+    number--;
+    result = String.fromCharCode(65 + number % 26) + result;
+    number = Math.floor(number / 26);
+  }
+  return result;
+}
+
 function renderCell(reference: string, style: string, update: XlsxCellUpdate): string {
   const styleAttribute = style ? ` s="${style}"` : "";
   if (update.value === null && !update.formula) return `<c r="${reference}"${styleAttribute}/>`;
@@ -213,6 +226,33 @@ export function patchXlsxWorksheet(input: Buffer, worksheetPath: string, updates
   const target = entries.find((entry) => entry.name === worksheetPath);
   if (!target) throw new Error(`A aba ${worksheetPath} não existe no modelo XLSX.`);
   target.data = Buffer.from(patchWorksheetXml(target.data.toString("utf8"), updates), "utf8");
+  return writeZip(entries);
+}
+
+/** Appends plain, auditable rows to an existing worksheet without rewriting other workbook parts. */
+export function appendXlsxWorksheetRows(input: Buffer, worksheetPath: string, rows: XlsxAppendRow[]): Buffer {
+  if (!rows.length) return input;
+  const entries = readZip(input);
+  const target = entries.find((entry) => entry.name === worksheetPath);
+  if (!target) throw new Error(`A aba ${worksheetPath} não existe no modelo XLSX.`);
+  let xml = target.data.toString("utf8");
+  const dimension = xml.match(/<dimension\b[^>]*\bref="([A-Z]+)(\d+):([A-Z]+)(\d+)"/i);
+  if (!dimension) throw new Error("A aba XLSX não contém uma dimensão válida.");
+  const rowNumbers = [...xml.matchAll(/<row\b[^>]*\br="(\d+)"/g)].map((match) => Number(match[1]));
+  const firstNewRow = Math.max(Number(dimension[2]), ...rowNumbers, 0) + 1;
+  const newXml = rows.map((values, index) => {
+    const rowNumber = firstNewRow + index;
+    const cells = values.map((value, columnIndex) => value == null ? "" :
+      renderCell(`${columnLetters(columnIndex + 1)}${rowNumber}`, "", { value })).join("");
+    return `<row r="${rowNumber}">${cells}</row>`;
+  }).join("");
+  if (!xml.includes("</sheetData>")) throw new Error("A aba XLSX não contém sheetData.");
+  xml = xml.replace("</sheetData>", `${newXml}</sheetData>`);
+  const endColumn = columnLetters(Math.max(columnNumber(dimension[3]), ...rows.map((row) => row.length)));
+  const endRow = firstNewRow + rows.length - 1;
+  xml = xml.replace(dimension[0], dimension[0].replace(
+    `${dimension[3]}${dimension[4]}`, `${endColumn}${Math.max(Number(dimension[4]), endRow)}`));
+  target.data = Buffer.from(xml, "utf8");
   return writeZip(entries);
 }
 

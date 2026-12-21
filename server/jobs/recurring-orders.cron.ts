@@ -9,7 +9,7 @@
  * Regras:
  *   - Gera apenas para contratos ativos e dentro da vigência
  *   - Respeita frequência (dayOfWeek por escopo)
- *   - Respeita weekNumber para contratos alternados (semana 1 ou 2)
+ *   - Respeita alternância ISO (semana 1 ou 2) e ciclos ancorados de quatro ou cinco semanas
  *   - Impede duplicatas via recurring_order_logs (idempotência)
  *   - Pedidos criados como isRecurring=true, workflowStatus="PENDING_APPROVAL"
  *   - Permite edição pelo Comercial antes da aprovação
@@ -20,6 +20,7 @@ import cron from "node-cron";
 import { addContractDays, brazilContractToday, contractCalendar, contractDeliveryDate, fixedContractApplies } from "./contract-calendar";
 import { db } from "../database/db";
 import { and, asc, eq, inArray } from "drizzle-orm";
+import { contractScopeWeekMatches } from "./contract-cycle.policy";
 import { runWithTenant } from "../core/tenant/context";
 import { isUniqueOccurrenceConflict, persistContractOccurrence } from "../modules/orders/contract-occurrence-materialization";
 import {
@@ -71,7 +72,7 @@ export async function runRecurringOrdersCron(options: { companyId?: number; date
     !c.dataFim || new Date(c.dataFim) >= new Date(`${calendar.mondayKey}T00:00:00Z`));
 
   const fixedCompanies = await db.select().from(companies).where(and(
-    eq(companies.active, true), eq(companies.clientType, "contratual"), eq(companies.contractModel, "fixo"),
+    eq(companies.active, true), eq(companies.clientType, "contratual"), inArray(companies.contractModel, ["fixo", "rotacao4", "rotacao5"]),
   ));
   const fixedById = new Map(fixedCompanies.filter((c) =>
     (!c.contractStartDate || c.contractStartDate <= addContractDays(calendar.mondayKey, 6)) &&
@@ -143,7 +144,11 @@ export async function runRecurringOrdersCron(options: { companyId?: number; date
     }
     const deliveryDate = new Date(`${deliveryKey}T11:00:00Z`); // 08:00 em São Paulo
 
-    const applicableScopes = scopes.filter((s) => weekMatchesNumber(isoWeek, s.weekNumber));
+    const scheduledCompany = fixedById.get(companyId);
+    const applicableScopes = scopes.filter((scope) => scheduledCompany
+      ? contractScopeWeekMatches({ contractModel: scheduledCompany.contractModel, weekNumber: scope.weekNumber,
+          isoWeek, currentMonday: calendar.mondayKey, cycleStartMonday: scheduledCompany.contractCycleStartDate })
+      : weekMatchesNumber(isoWeek, scope.weekNumber));
     if (applicableScopes.length === 0) { skipped++; continue; }
     const companyContracts = contratosVigentes.filter((c) => c.empresaId === companyId &&
       new Date(c.dataInicio) <= new Date(`${deliveryKey}T23:59:59`) &&
@@ -183,11 +188,13 @@ export async function runRecurringOrdersCron(options: { companyId?: number; date
         principal: { kind: "admin", empresaId: companyId, userId: 0, role: "SERVICE" },
         empresaId: companyId,
       }, async () => db.transaction(async (tx) => {
+        let lockedScheduleCompany: typeof scheduledCompany;
         if (fixedValid) {
           const [lockedCompany] = await tx.select().from(companies).where(eq(companies.id, companyId)).for("share");
           if (!lockedCompany || !fixedContractApplies(lockedCompany, deliveryKey)) {
             throw new Error("Cadastro contratual deixou de ser válido para a data.");
           }
+          lockedScheduleCompany = lockedCompany;
         } else {
         const [lockedContract] = await tx.select().from(contratosClientes)
           .where(and(eq(contratosClientes.id, sourceContract!.id), eq(contratosClientes.empresaId, companyId), eq(contratosClientes.status, "ativo")))
@@ -199,7 +206,10 @@ export async function runRecurringOrdersCron(options: { companyId?: number; date
         const currentScopes = await tx.select().from(contractScopes)
           .where(and(eq(contractScopes.companyId, companyId), eq(contractScopes.dayOfWeek, dayOfWeek)))
           .orderBy(asc(contractScopes.id));
-        const currentApplicableScopes = currentScopes.filter((scope) => weekMatchesNumber(isoWeek, scope.weekNumber));
+        const currentApplicableScopes = currentScopes.filter((scope) => lockedScheduleCompany
+          ? contractScopeWeekMatches({ contractModel: lockedScheduleCompany.contractModel, weekNumber: scope.weekNumber,
+              isoWeek, currentMonday: calendar.mondayKey, cycleStartMonday: lockedScheduleCompany.contractCycleStartDate })
+          : weekMatchesNumber(isoWeek, scope.weekNumber));
         if (currentApplicableScopes.length !== applicableScopes.length || currentApplicableScopes.some((scope, index) =>
           scope.id !== applicableScopes[index].id || Number(scope.quantity ?? 1) !== Number(applicableScopes[index].quantity ?? 1) || scope.productId !== applicableScopes[index].productId)) {
           throw new Error("Escopo contratual foi alterado durante a materialização.");

@@ -22,6 +22,8 @@ export interface ProductionExportSource {
     cep: string | null;
   } | null;
   manualExportHeader?: string;
+  /** Dedicated contractual line label; used only by the contract scope exporter. */
+  contractLineName?: string;
   manualExportColumn?: number;
   excludedFromExport?: boolean;
   manualPackaging?: ProcessedPackaging;
