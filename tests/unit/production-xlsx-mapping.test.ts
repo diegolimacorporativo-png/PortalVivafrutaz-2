@@ -425,7 +425,7 @@ test("exports the contractual seasonal line in In Natura by company", () => {
   const template = readFileSync("server/modules/production/templates/in-natura-template.xlsx");
   const output = renderInNaturaWorkbook(template, {
     id: 90, productionDate: "2026-12-22",
-    items: [{ productId: 990, productName: "Banana Prata", category: "Frutas In Natura", unit: "unidade", productionClassification: "IN_NATURA", totalQuantity: 9, orderBreakdown: [
+    items: [{ productId: 990, productName: "Maçã", category: "Frutas In Natura", unit: "unidade", productionClassification: "IN_NATURA", totalQuantity: 9, orderBreakdown: [
       { itemId: 901, orderId: 801, companyId: 51, companyName: "Empresa A", quantity: 4, contractLineName: "Fruta da Estação" },
       { itemId: 902, orderId: 802, companyId: 51, companyName: "Empresa A", quantity: 2, contractLineName: "Fruta da Estação" },
       { itemId: 903, orderId: 803, companyId: 52, companyName: "Empresa B", quantity: 3, contractLineName: "Fruta da Estação" },
@@ -441,23 +441,26 @@ test("exports the contractual seasonal line in In Natura by company", () => {
   assert.equal(sheet.DC13.v, 3);
 });
 
-test("exports contractual pots and snacks in Processados without inventing packaging or recipes", () => {
+test("exports the six scope-only contract lines while retaining actual chosen products", () => {
   const template = readFileSync("server/modules/production/templates/processed-template.xlsx");
   const output = renderProcessedWorkbook(template, {
     id: 91, productionDate: "2026-12-22",
     items: [
-      { productId: 991, productName: "Pote 100g 1 variedade plástico", category: "Linhas Contratuais", unit: "pote", productionClassification: "PROCESSADOS", totalQuantity: 5, orderBreakdown: [
-        { itemId: 904, orderId: 804, companyId: 51, companyName: "Empresa A", quantity: 2 },
-        { itemId: 905, orderId: 805, companyId: 51, companyName: "Empresa A", quantity: 3 },
+      { productId: 991, productName: "Kiwi", category: "Frutas Processadas", unit: "pote", productionClassification: "PROCESSADOS", totalQuantity: 5, orderBreakdown: [
+        { itemId: 904, orderId: 804, companyId: 51, companyName: "Empresa A", quantity: 2, contractLineName: "Pote 100g 1 variedade plástico" },
+        { itemId: 905, orderId: 805, companyId: 51, companyName: "Empresa A", quantity: 3, contractLineName: "Pote 100g 1 variedade plástico" },
       ] },
-      { productId: 992, productName: "Snacks Saudáveis", category: "Linhas Contratuais", unit: "unidade", productionClassification: "PROCESSADOS", totalQuantity: 4, orderBreakdown: [
-        { itemId: 906, orderId: 806, companyId: 52, companyName: "Empresa B", quantity: 4 },
+      { productId: 992, productName: "Manga", category: "Frutas Processadas", unit: "pote", productionClassification: "PROCESSADOS", totalQuantity: 4, orderBreakdown: [
+        { itemId: 906, orderId: 806, companyId: 52, companyName: "Empresa B", quantity: 4, contractLineName: "Pote 100g 1 variedade biodegradável" },
       ] },
-      { productId: 991, productName: "Pote 100g 1 variedade plástico", category: "Linhas Contratuais", unit: "pote", productionClassification: "PROCESSADOS", totalQuantity: 2, orderBreakdown: [
-        { itemId: 907, orderId: 807, companyId: 51, companyName: "Empresa A", quantity: 2 },
+      { productId: 993, productName: "Maçã", category: "Frutas Processadas", unit: "unidade", productionClassification: "PROCESSADOS", totalQuantity: 4, orderBreakdown: [
+        { itemId: 907, orderId: 807, companyId: 51, companyName: "Empresa A", quantity: 4, contractLineName: "Snacks Saudáveis" },
       ] },
-      { productId: 991, productName: "Pote Mix 100g biodegradável", category: "Linhas Contratuais", unit: "pote", productionClassification: "PROCESSADOS", totalQuantity: 3, orderBreakdown: [
-        { itemId: 908, orderId: 808, companyId: 51, companyName: "Empresa A", quantity: 3 },
+      { productId: 994, productName: "Morango", category: "Frutas Processadas", unit: "pote", productionClassification: "PROCESSADOS", totalQuantity: 2, orderBreakdown: [
+        { itemId: 908, orderId: 808, companyId: 51, companyName: "Empresa A", quantity: 2, contractLineName: "Pote Mix 100g plástico" },
+      ] },
+      { productId: 995, productName: "Uva", category: "Frutas Processadas", unit: "pote", productionClassification: "PROCESSADOS", totalQuantity: 3, orderBreakdown: [
+        { itemId: 909, orderId: 809, companyId: 51, companyName: "Empresa A", quantity: 3, contractLineName: "Pote Mix 100g biodegradável" },
       ] },
     ],
   }, { shift: "morning", responsibleName: "Responsável sintético" });
@@ -465,8 +468,10 @@ test("exports contractual pots and snacks in Processados without inventing packa
   const sheet = book.Sheets[book.SheetNames[0]];
   const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, blankrows: false });
   assert.ok(rows.some((row) => row[0] === "LINHAS CONTRATUAIS"));
-  assert.ok(rows.some((row) => row[0] === "Empresa A" && row[2] === "Pote 100g 1 variedade plástico" && row[3] === 7));
-  assert.ok(rows.some((row) => row[0] === "Empresa B" && row[2] === "Snacks Saudáveis" && row[3] === 4));
+  assert.ok(rows.some((row) => row[0] === "Empresa A" && row[2] === "Pote 100g 1 variedade plástico" && row[3] === 5));
+  assert.ok(rows.some((row) => row[0] === "Empresa B" && row[2] === "Pote 100g 1 variedade biodegradável" && row[3] === 4));
+  assert.ok(rows.some((row) => row[0] === "Empresa A" && row[2] === "Snacks Saudáveis" && row[3] === 4));
+  assert.ok(rows.some((row) => row[0] === "Empresa A" && row[2] === "Pote Mix 100g plástico" && row[3] === 2));
   assert.ok(rows.some((row) => row[0] === "Empresa A" && row[2] === "Pote Mix 100g biodegradável" && row[3] === 3));
 });
 

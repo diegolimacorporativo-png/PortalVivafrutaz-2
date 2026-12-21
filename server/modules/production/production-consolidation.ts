@@ -218,11 +218,10 @@ export function consolidateProduction(
             reason: "LINHA_CONTRATUAL_NAO_RECONHECIDA", contractLineId: row.contractLineId, contractLineSnapshot: null });
           continue;
         }
-        // Until a weekly composition is published, keep the contracted line
-        // visible in production under its own name and preserve the scoped
-        // product's unit and quantity. No product catalog record is created.
-        productionRows = [{ ...row, productName: row.contractLineName,
-          category: "Linhas Contratuais", productionClassification: classification, contractLineDirect: true }];
+        // Keep the actual catalog product selected in the contractual scope
+        // visible to production. The linked contract line is a spreadsheet
+        // destination only; it must never replace or invent the product.
+        productionRows = [{ ...row, productionClassification: classification, contractLineDirect: true }];
       } else {
         const expectedWeek = contractCalendar(dateOnly(row.deliveryDate)).mondayKey;
         if (composition.companyId !== row.companyId || composition.lineId !== row.contractLineId ||

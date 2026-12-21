@@ -58,7 +58,7 @@ export function ContractScopeManager({
 
   const [newItem, setNewItem] = useState({
     dayOfWeek: "", weekNumber: "", scopeCategory: "",
-    productId: "", quantity: "1", unitPrice: "", averageCost: "",
+    productId: "", lineId: "", quantity: "1", unitPrice: "", averageCost: "",
   });
   const [saving, setSaving] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -136,6 +136,9 @@ export function ContractScopeManager({
   };
 
   const isContractualScope = clientType?.toLowerCase() === "contratual";
+  const availableContractLines = (lineCatalog?.lines ?? []).filter((line: any) =>
+    line.active && lineCatalog?.families?.some((family: any) => family.id === line.familyId && family.active),
+  );
   const allActiveProducts = (products || []).filter((p: any) => p.active);
   const getProductsForCategory = (cat: string) => {
     if (!cat) return allActiveProducts;
@@ -184,12 +187,32 @@ export function ContractScopeManager({
       if (!res.ok) throw new Error(response?.error?.message || response?.message || "Erro ao adicionar item");
       const item = normalizeOne<any>(response);
       if (!item?.id) throw new Error("O servidor não confirmou o item adicionado.");
+      let lineAssignmentFailed = false;
+      if (newItem.lineId && isContractualScope && canAssignLines) {
+        try {
+          const linkResponse = await fetchWithAuth(`/api/contract-lines/companies/${company.id}/scopes/${item.id}`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json", "X-Empresa-Id": String(company.id) },
+            body: JSON.stringify({ lineId: Number(newItem.lineId) }),
+          });
+          lineAssignmentFailed = !linkResponse.ok;
+          if (!lineAssignmentFailed) await refetchScopeLines();
+        } catch {
+          lineAssignmentFailed = true;
+        }
+      }
       const queryKey = ["/api/companies", company.id, "contract-scopes"];
       queryClient.setQueryData<any[]>(queryKey, (previous = []) =>
         [...previous.filter(scope => scope.id !== item.id), item]);
       await queryClient.invalidateQueries({ queryKey });
-      setNewItem(p => ({ ...p, productId: "", quantity: "1", unitPrice: "", averageCost: "" }));
-      toast({ title: "Item adicionado ao escopo", description: "Resumo financeiro atualizado." });
+      setNewItem(p => ({ ...p, productId: "", lineId: "", quantity: "1", unitPrice: "", averageCost: "" }));
+      toast({
+        title: lineAssignmentFailed ? "Item salvo; linha pendente" : "Item adicionado ao escopo",
+        description: lineAssignmentFailed
+          ? "O produto e os valores foram salvos. A linha da planilha não foi vinculada; selecione-a no item salvo e tente novamente."
+          : "Resumo financeiro atualizado.",
+        variant: lineAssignmentFailed ? "destructive" : "default",
+      });
     } catch (e: any) {
       toast({ title: "Erro ao adicionar item", description: e.message, variant: "destructive" });
     } finally { setSaving(false); }
@@ -470,6 +493,17 @@ export function ContractScopeManager({
             ))}
           </select>
 
+          {isContractualScope && canAssignLines && (
+            <select data-testid="select-contract-production-line" value={newItem.lineId}
+              onChange={e => setNewItem(p => ({ ...p, lineId: e.target.value }))}
+              className={selectCls}>
+              <option value="">Linha da planilha (opcional)...</option>
+              {availableContractLines.map((line: any) => (
+                <option key={line.id} value={line.id}>{line.name}</option>
+              ))}
+            </select>
+          )}
+
           <input data-testid="input-scope-quantity" type="number" min="1"
             value={newItem.quantity} onChange={e => setNewItem(p => ({ ...p, quantity: e.target.value }))}
             placeholder="Qtd" className={inputCls} />
@@ -616,10 +650,9 @@ export function ContractScopeManager({
                         value={scopeLineLinks?.find(link => link.scopeId === s.id)?.lineId ?? ""}
                         onChange={event => assignScopeLine(s.id, event.target.value)}>
                         <option value="">Sem linha</option>
-                        {(lineCatalog?.lines ?? []).filter((line: any) => line.active && lineCatalog?.families?.some((f: any) => f.id === line.familyId && f.active)).map((line: any) => {
-                          const family = lineCatalog.families?.find((f: any) => f.id === line.familyId);
-                          return <option key={line.id} value={line.id}>{family?.name} · {line.name}</option>;
-                        })}
+                        {availableContractLines.map((line: any) => (
+                          <option key={line.id} value={line.id}>{line.name}</option>
+                        ))}
                       </select>}
                       </div>
                       <p className="text-xs text-muted-foreground">{product?.unit || "—"}</p>
