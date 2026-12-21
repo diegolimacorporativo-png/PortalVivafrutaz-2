@@ -38,4 +38,13 @@ CREATE TABLE IF NOT EXISTS contract_line_order_snapshots (
  composition_id integer REFERENCES weekly_line_compositions(id),
  snapshot jsonb NOT NULL
 );
+
+-- All access is mediated by the authenticated application server. Block direct
+-- access through Supabase's anon/authenticated Data API roles.
+ALTER TABLE contract_line_families ENABLE ROW LEVEL SECURITY;
+ALTER TABLE contract_product_lines ENABLE ROW LEVEL SECURITY;
+ALTER TABLE contract_scope_lines ENABLE ROW LEVEL SECURITY;
+ALTER TABLE weekly_line_compositions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE weekly_line_composition_items ENABLE ROW LEVEL SECURITY;
+ALTER TABLE contract_line_order_snapshots ENABLE ROW LEVEL SECURITY;
 COMMIT;
